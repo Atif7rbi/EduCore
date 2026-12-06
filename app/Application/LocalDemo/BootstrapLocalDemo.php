@@ -9,6 +9,8 @@ use App\Application\Curriculum\PublishCurriculumVersion;
 use App\Application\Enrollment\AcceptStudentEnrollment;
 use App\Application\Enrollment\RequestStudentEnrollment;
 use App\Application\Exam\BuildExamGeneration;
+use App\Application\Identity\FirstAdminConflict;
+use App\Application\Identity\FirstAdminTransaction;
 use App\Application\Identity\ProvisionTeacher;
 use App\Application\Identity\RedeemPasswordResetToken;
 use App\Application\Identity\RegisterStudent;
@@ -21,10 +23,8 @@ use App\Application\TeacherAuthoring\ManageTeacherCurriculumAuthoring;
 use App\Application\TeacherAuthoring\ManageTeacherLessonAssessmentAuthoring;
 use App\Application\TeacherAuthoring\ManageTeacherPracticeExamAuthoring;
 use App\Models\Subject;
-use App\Models\User;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rules\Password as PasswordRule;
@@ -72,6 +72,7 @@ class BootstrapLocalDemo
         private readonly PublishAssessmentItem $publishAssessment,
         private readonly BuildExamGeneration $buildExamGeneration,
         private readonly PublishCurriculumVersion $publishCurriculumVersion,
+        private readonly FirstAdminTransaction $firstAdmin,
     ) {}
 
     public function assertValidCredentials(
@@ -167,29 +168,22 @@ class BootstrapLocalDemo
                 $enrollmentAcceptanceOperationId,
                 &$transactionBodyCompleted,
             ): array {
-                DB::select('SELECT pg_advisory_xact_lock(?)', [1322968395]);
-                DB::statement('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
-
-                if (User::query()->where('role', 'admin')->lockForUpdate()->exists()) {
-                    throw new RuntimeException('The initial local Admin has already been established.');
+                try {
+                    $admin = $this->firstAdmin->create(
+                        DB::connection(),
+                        'EduCore Local Admin',
+                        self::ADMIN_EMAIL,
+                        $adminPassword,
+                        self::EMAILS,
+                    );
+                } catch (FirstAdminConflict $exception) {
+                    throw new RuntimeException(
+                        $exception->getCode() === FirstAdminTransaction::EXISTING_ADMIN
+                            ? 'The initial local Admin has already been established.'
+                            : 'A reserved local demo identity already exists.',
+                        previous: $exception,
+                    );
                 }
-
-                if (
-                    User::query()
-                        ->whereIn(DB::raw('LOWER(email)'), self::EMAILS)
-                        ->lockForUpdate()
-                        ->exists()
-                ) {
-                    throw new RuntimeException('A reserved local demo identity already exists.');
-                }
-
-                $admin = User::query()->create([
-                    'name' => 'EduCore Local Admin',
-                    'email' => self::ADMIN_EMAIL,
-                    'password' => Hash::make($adminPassword),
-                    'status' => 'active',
-                    'role' => 'admin',
-                ]);
 
                 $teacher = $this->provisionTeacher->execute(
                     $admin->id,

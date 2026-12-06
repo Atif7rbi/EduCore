@@ -4,6 +4,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      first_admin_regression:
+        description: Run the focused First Admin and LocalDemo PostgreSQL regressions
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -89,6 +94,60 @@ jobs:
 
       - name: Run complete backend suite serially
         run: php artisan test
+
+      - name: Run First Admin against a fresh restricted PostgreSQL fixture
+        if: github.event_name == 'workflow_dispatch' && inputs.first_admin_regression
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[a-f0-9]{64}$ ]]
+          service_address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}' "$POSTGRES_SERVICE_ID")"
+          [[ "$service_address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+          export PGPASSWORD="$DB_PASSWORD" PGCONNECT_TIMEOUT=5 PGSSLMODE=disable DB_URL=
+          psql_ci=(psql -X -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U "$DB_USERNAME")
+          identity_sql="SELECT current_database(), current_user, host(inet_server_addr()), inet_server_port(), current_setting('server_version_num')::int / 10000, current_setting('TimeZone')"
+          identity="$("${psql_ci[@]}" -d "$DB_DATABASE" -Atc "$identity_sql")"
+          [[ "$identity" == "sewaellf_educore_test|sewaellf_educore_Admin|$service_address|5432|16|UTC" ]]
+
+          app_password="$(openssl rand -hex 32)"
+          printf '::add-mask::%s\n' "$app_password"
+          export FIRST_ADMIN_CI_APP_PASSWORD="$app_password"
+          "${psql_ci[@]}" -d "$DB_DATABASE" <<'SQL'
+          CREATE DATABASE educore_first_admin_test TEMPLATE template0;
+          \getenv app_password FIRST_ADMIN_CI_APP_PASSWORD
+          CREATE ROLE educore_first_admin_test_app LOGIN PASSWORD :'app_password'
+              NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+          REVOKE ALL ON DATABASE educore_first_admin_test FROM PUBLIC;
+          GRANT CONNECT ON DATABASE educore_first_admin_test TO educore_first_admin_test_app;
+          SQL
+
+          export DB_DATABASE=educore_first_admin_test
+          identity="$("${psql_ci[@]}" -d "$DB_DATABASE" -Atc "$identity_sql")"
+          [[ "$identity" == "educore_first_admin_test|sewaellf_educore_Admin|$service_address|5432|16|UTC" ]]
+          php artisan migrate --force --no-interaction
+
+          "${psql_ci[@]}" -d "$DB_DATABASE" <<'SQL'
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO educore_first_admin_test_app;
+          GRANT SELECT, INSERT, UPDATE ON TABLE public.users TO educore_first_admin_test_app;
+          GRANT INSERT ON TABLE public.learner_profiles TO educore_first_admin_test_app;
+          SQL
+
+          unset PGPASSWORD FIRST_ADMIN_CI_APP_PASSWORD
+          export DB_USERNAME=educore_first_admin_test_app DB_PASSWORD="$app_password"
+          export EDUCORE_FIRST_ADMIN_CORE_TEST=1 EDUCORE_FIRST_ADMIN_TEST_ADDRESS="$service_address"
+          vendor/bin/phpunit --do-not-cache-result --fail-on-empty-test-suite --fail-on-skipped \
+            tests/Integration/FirstAdminPostgresTest.php
+
+      - name: Run focused LocalDemo lifecycle regression
+        if: github.event_name == 'workflow_dispatch' && inputs.first_admin_regression
+        run: |
+          vendor/bin/phpunit --do-not-cache-result --fail-on-empty-test-suite --fail-on-skipped \
+            tests/Feature/BootstrapLocalDemoCommandTest.php
 
   backend-historical-regression:
     name: Backend historical regression
