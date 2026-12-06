@@ -155,7 +155,7 @@ jobs:
           REVOKE ALL ON SCHEMA public FROM PUBLIC;
           GRANT USAGE ON SCHEMA public TO educore_first_admin_test_app;
           GRANT SELECT, INSERT, UPDATE ON TABLE public.users TO educore_first_admin_test_app;
-          GRANT INSERT ON TABLE public.learner_profiles TO educore_first_admin_test_app;
+          GRANT SELECT, INSERT ON TABLE public.learner_profiles TO educore_first_admin_test_app;
           SQL
 
           unset PGPASSWORD FIRST_ADMIN_CI_APP_PASSWORD
