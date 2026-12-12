@@ -70,6 +70,18 @@ function unavailable(error: unknown): boolean {
         && (error.status === 403 || error.status === 404);
 }
 
+function guardedState(revision: TeacherLessonRevision): string | null {
+    const state = revision.revision_state;
+
+    return revision.released_at === null
+        && revision.content_payload_shape_preserved === true
+        && typeof state === 'string'
+        && /^lr1:[0-9a-f]{64}$/.test(state)
+        && state.length === 68
+        ? state
+        : null;
+}
+
 function objectValue(
     value: string,
 ): Record<string, unknown> | null {
@@ -256,25 +268,37 @@ export function TeacherLessonRevisionEditor({
         onError: conflict,
     });
     const updateRevision = useMutation({
-        mutationFn: () => updateTeacherLessonRevision(
-            context.assignmentId,
-            context.curriculumId,
-            context.curriculumVersionId,
-            lesson.id,
-            editing!.id,
-            {
-                revision_number: Number(revisionNumber),
-                primary_topic_id: topicId,
-                content_payload: objectValue(content)!,
-                content_schema_version: Number(schemaVersion),
-            },
-        ),
+        mutationFn: () => {
+            const state = editing && guardedState(editing);
+            if (!editing || state === null) {
+                throw new Error('Missing lesson revision state.');
+            }
+
+            return updateTeacherLessonRevision(
+                context.assignmentId,
+                context.curriculumId,
+                context.curriculumVersionId,
+                lesson.id,
+                editing.id,
+                {
+                    revision_number: Number(revisionNumber),
+                    primary_topic_id: topicId,
+                    content_payload: objectValue(content)!,
+                    content_schema_version: Number(schemaVersion),
+                    expected_revision_state: state,
+                },
+            );
+        },
+        retry: false,
         onSuccess: async () => {
             setEditing(null);
             await refresh();
         },
         onError: conflict,
     });
+    const stale = updateRevision.error instanceof EduCoreApiError
+        && updateRevision.error.status === 409
+        && updateRevision.error.code === 'lesson_revision_stale';
     const addSkill = useMutation({
         mutationFn: () => createTeacherLessonRevisionSkill(
             context.assignmentId,
@@ -317,6 +341,11 @@ export function TeacherLessonRevisionEditor({
     });
 
     function beginEdit(revision: TeacherLessonRevision) {
+        if (editing !== null || guardedState(revision) === null) {
+            return;
+        }
+
+        updateRevision.reset();
         setEditing(revision);
         setCreateOpen(false);
         setRevisionNumber(String(revision.revision_number));
@@ -327,6 +356,7 @@ export function TeacherLessonRevisionEditor({
 
     function valid(): boolean {
         return editable
+            && (editing === null || (guardedState(editing) !== null && !stale))
             && Number.isInteger(Number(revisionNumber))
             && Number(revisionNumber) >= 1
             && topicId !== ''
@@ -338,7 +368,7 @@ export function TeacherLessonRevisionEditor({
     function submit(event: FormEvent) {
         event.preventDefault();
 
-        if (!valid()) {
+        if (!valid() || createRevision.isPending || updateRevision.isPending) {
             return;
         }
 
@@ -355,6 +385,11 @@ export function TeacherLessonRevisionEditor({
         (revision) => revision.lesson_id === lesson.id
             && revision.curriculum_version_id === context.curriculumVersionId,
     );
+    const currentRevision = stale && !revisions.isError
+        ? revisionsForLesson.find((revision) =>
+            revision.id === editing?.id && revision.revision_state !== editing.revision_state,
+        )
+        : undefined;
 
     return (
         <Surface className="foundation-card">
@@ -374,6 +409,7 @@ export function TeacherLessonRevisionEditor({
                     </Feedback>
                 ) : (
                     <Button
+                        disabled={editing !== null}
                         type="button"
                         onClick={() => {
                             setEditing(null);
@@ -459,13 +495,19 @@ export function TeacherLessonRevisionEditor({
                         ))}
                         {(createRevision.isError || updateRevision.isError) ? (
                             <Feedback tone="danger">
-                                {errorMessage(
-                                    editing === null
-                                        ? createRevision.error
-                                        : updateRevision.error,
-                                )}
+                                {editing !== null && stale
+                                    ? 'تغيّرت النسخة على الخادم. بقيت تعديلاتك هنا. قارنها بالنسخة الحالية قبل إلغاء التعديلات وإعادة فتحها.'
+                                    : errorMessage(
+                                        editing === null ? createRevision.error : updateRevision.error,
+                                    )}
                             </Feedback>
                         ) : null}
+                        {currentRevision && (
+                            <label>
+                                النسخة الحالية على الخادم
+                                <textarea readOnly value={JSON.stringify(currentRevision.content_payload, null, 2)} />
+                            </label>
+                        )}
                         <Button
                             disabled={
                                 createRevision.isPending
@@ -477,7 +519,9 @@ export function TeacherLessonRevisionEditor({
                             {editing === null ? 'حفظ النسخة' : 'حفظ التعديل'}
                         </Button>
                         <Button
+                            disabled={updateRevision.isPending}
                             onClick={() => {
+                                updateRevision.reset();
                                 setEditing(null);
                                 setCreateOpen(false);
                             }}
@@ -514,6 +558,7 @@ export function TeacherLessonRevisionEditor({
                             {editable && revision.released_at === null ? (
                                 <>
                                     <Button
+                                        disabled={editing !== null || guardedState(revision) === null}
                                         onClick={() => beginEdit(revision)}
                                         size="sm"
                                         type="button"
@@ -521,6 +566,9 @@ export function TeacherLessonRevisionEditor({
                                     >
                                         تعديل
                                     </Button>
+                                    {guardedState(revision) === null ? (
+                                        <Feedback>هذه المسودة غير متاحة للتحرير الآمن.</Feedback>
+                                    ) : null}
                                     <Button
                                         onClick={() => {
                                             if (window.confirm('سيتم تثبيت نسخة الدرس. هل تريد المتابعة؟')) {

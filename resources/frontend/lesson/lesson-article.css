@@ -1,0 +1,26 @@
+.lesson-article {
+    display: grid;
+    gap: 0.75rem;
+    min-inline-size: 0;
+    max-inline-size: 50rem;
+    font-size: 1.0625rem;
+    line-height: 1.85;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+.lesson-article > p {
+    margin: 0;
+}
+
+.lesson-article__paragraph {
+    white-space: pre-wrap;
+}
+
+.lesson-article__notice {
+    padding: 0.65rem 0.8rem;
+    border: 1px solid #d9deea;
+    border-radius: 0.5rem;
+    background: #f4f6fa;
+    color: #293752;
+}

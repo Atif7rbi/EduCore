@@ -84,6 +84,63 @@ describe('Teacher lesson and assessment panels', () => {
         apiRequestMock.mockReset();
     });
 
+    it('opens Studio only on request and returns focus to the unchanged live lessons panel', async () => {
+        apiRequestMock.mockResolvedValue([]);
+        renderPanel('lesson');
+
+        const button = await screen.findByRole('button', { name: 'فتح استوديو المعلّم' });
+        expect(screen.getByRole('heading', { name: 'الدروس ونسخها' })).toBeVisible();
+        expect(screen.queryByRole('heading', { name: 'استوديو المعلّم' })).not.toBeInTheDocument();
+        fireEvent.click(button);
+        expect(screen.getByRole('heading', { name: 'استوديو المعلّم' })).toBeVisible();
+        expect(screen.queryByRole('heading', { name: 'الدروس ونسخها' })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'العودة إلى الدروس' }));
+        expect(screen.getByRole('button', { name: 'فتح استوديو المعلّم' })).toHaveFocus();
+        expect(apiRequestMock.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
+    });
+
+    it('restores Studio opener focus after confirmed discard of a dirty draft', async () => {
+        apiRequestMock.mockResolvedValueOnce([{
+            id: 'lesson-a',
+            curriculum_version_id: 'version-a',
+            title: 'الكسور',
+            description: null,
+            display_order: 1,
+            status: 'draft',
+            published_revision_id: null,
+        }]).mockResolvedValue([{
+            id: 'revision-a',
+            lesson_id: 'lesson-a',
+            curriculum_version_id: 'version-a',
+            revision_number: 1,
+            primary_topic_id: 'topic-a',
+            released_at: null,
+            revision_state: `lr1:${'a'.repeat(64)}`,
+            content_schema_version: 1,
+            content_payload_shape_preserved: true,
+            content_payload: { blocks: [{ type: 'text', value: 'نصف الشكل' }] },
+        }]);
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+        try {
+            renderPanel('lesson');
+            fireEvent.click(await screen.findByRole('button', { name: 'فتح استوديو المعلّم' }));
+            fireEvent.change(screen.getByLabelText('الدرس'), { target: { value: 'lesson-a' } });
+            await screen.findByRole('option', { name: /مسودة/ });
+            fireEvent.change(screen.getByLabelText('نسخة الدرس'), { target: { value: 'revision-a' } });
+            fireEvent.click(screen.getByRole('button', { name: 'فتح النسخة' }));
+            fireEvent.change(await screen.findByRole('textbox', { name: /نص الفقرة/ }), { target: { value: 'ربعان' } });
+
+            const back = screen.getByRole('button', { name: 'العودة إلى الدروس' });
+            fireEvent.click(back);
+            expect(screen.getByDisplayValue('ربعان')).toBeVisible();
+            fireEvent.click(back);
+            expect(await screen.findByRole('button', { name: 'فتح استوديو المعلّم' })).toHaveFocus();
+            expect(apiRequestMock.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
+        } finally {
+            confirm.mockRestore();
+        }
+    });
+
     it('creates a lesson through the exact draft context and hides foreign results', async () => {
         apiRequestMock.mockImplementation((config: RequestConfig) => {
             if (config.method === 'GET') {

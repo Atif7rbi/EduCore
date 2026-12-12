@@ -477,6 +477,25 @@ describe('lesson and assessment authoring API', () => {
         );
     });
 
+    it('sends the opened revision state to the exact lesson revision', async () => {
+        const api = await import('./api');
+        const payload = {
+            content_payload: { blocks: [{ type: 'text', value: 'نص' }] },
+            content_schema_version: 1,
+            expected_revision_state: `lr1:${'a'.repeat(64)}`,
+            primary_topic_id: 'topic-a',
+            revision_number: 1,
+        };
+
+        await api.updateTeacherLessonRevision('assignment-a', 'curriculum-a', 'version-a', 'lesson-a', 'revision-a', payload);
+
+        expect(apiRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+            data: payload,
+            method: 'PUT',
+            url: '/api/teacher/subject-assignments/assignment-a/curricula/curriculum-a/versions/version-a/lessons/lesson-a/revisions/revision-a',
+        }));
+    });
+
     it('keeps lifecycle and revision-skill paths scoped to the exact child', async () => {
         const api = await import('./api');
 

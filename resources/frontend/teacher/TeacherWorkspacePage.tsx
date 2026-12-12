@@ -22,6 +22,7 @@ import {
     useAuth,
 } from '../auth/AuthProvider';
 import {
+    Button,
     Feedback,
     Surface,
 } from '../ui';
@@ -201,6 +202,7 @@ export function TeacherWorkspacePage() {
     const [placementsDirty, setPlacementsDirty] =
         useState(false);
     const [lessonsDirty, setLessonsDirty] = useState(false);
+    const [studioContextExpanded, setStudioContextExpanded] = useState(false);
     const [assessmentsDirty, setAssessmentsDirty] = useState(false);
     const [practicesDirty, setPracticesDirty] = useState(false);
     const [examsDirty, setExamsDirty] = useState(false);
@@ -466,7 +468,7 @@ export function TeacherWorkspacePage() {
 
     return (
         <section
-            className="foundation-page"
+            className="foundation-page teacher-workspace-page"
             aria-labelledby="teacher-workspace-title"
         >
             <div className="foundation-page__heading">
@@ -486,38 +488,55 @@ export function TeacherWorkspacePage() {
                 </p>
             </div>
 
-            <Surface className="foundation-card">
+            <Surface className="foundation-card teacher-workspace-context">
                 {contextUnavailable ? (
                     <Feedback tone="warning">
                         سياق التأليف غير متاح أو لم تعد لديك صلاحية الوصول إليه.
                     </Feedback>
                 ) : null}
 
-                {status === 'authenticated'
-                    && user ? (
-                    <TeacherContextSelector
-                        assignmentId={assignmentId ?? null}
-                        authenticatedUserId={user.id}
-                        curriculumId={curriculumId ?? null}
-                        curriculumVersionId={versionId ?? null}
-                        onBeforeContextChange={
-                            discardUnsavedChanges
-                        }
-                        onContextResolved={
-                            handleContextResolved
-                        }
-                        onContextCleared={
-                            handleContextCleared
-                        }
-                        onContextUnavailable={
-                            handleContextUnavailable
-                        }
-                    />
-                ) : (
-                    <Feedback>
-                        جار التحقق من جلسة المعلم…
-                    </Feedback>
-                )}
+                <Button
+                    aria-controls="teacher-workspace-context-fields"
+                    aria-expanded={studioContextExpanded}
+                    className="teacher-workspace-context__toggle"
+                    onClick={() => setStudioContextExpanded(!studioContextExpanded)}
+                    type="button"
+                    variant="secondary"
+                >
+                    {studioContextExpanded ? 'طيّ سياق التأليف' : 'تغيير سياق التأليف'}
+                </Button>
+
+                <div
+                    className="teacher-workspace-context__fields"
+                    data-expanded={studioContextExpanded}
+                    id="teacher-workspace-context-fields"
+                >
+                    {status === 'authenticated'
+                        && user ? (
+                        <TeacherContextSelector
+                            assignmentId={assignmentId ?? null}
+                            authenticatedUserId={user.id}
+                            curriculumId={curriculumId ?? null}
+                            curriculumVersionId={versionId ?? null}
+                            onBeforeContextChange={
+                                discardUnsavedChanges
+                            }
+                            onContextResolved={
+                                handleContextResolved
+                            }
+                            onContextCleared={
+                                handleContextCleared
+                            }
+                            onContextUnavailable={
+                                handleContextUnavailable
+                            }
+                        />
+                    ) : (
+                        <Feedback>
+                            جار التحقق من جلسة المعلم…
+                        </Feedback>
+                    )}
+                </div>
             </Surface>
 
             {hasUnsavedChanges ? (

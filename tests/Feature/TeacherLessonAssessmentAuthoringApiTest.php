@@ -41,6 +41,8 @@ class TeacherLessonAssessmentAuthoringApiTest extends TestCase
         $revision = $this->actingAs($teacher)->postJson($base.'/lessons/'.$lessonId.'/revisions', $this->lessonRevisionPayload($topic))
             ->assertCreated();
         $revisionId = $revision->json('data.id');
+        $revisionUri = $base.'/lessons/'.$lessonId.'/revisions';
+        $openedState = $this->getJson($revisionUri)->assertOk()->json('data.0.revision_state');
         $placement = $this->placement($version);
 
         $this->actingAs($teacher)->postJson($base.'/lessons/'.$lessonId.'/revisions/'.$revisionId.'/skills', [
@@ -59,6 +61,9 @@ class TeacherLessonAssessmentAuthoringApiTest extends TestCase
 
         $this->actingAs($teacher)->postJson($base.'/lessons/'.$lessonId.'/revisions/'.$revisionId.'/release')
             ->assertOk();
+        $this->putJson($revisionUri.'/'.$revisionId, $this->lessonRevisionPayload($topic) + [
+            'expected_revision_state' => $openedState,
+        ])->assertConflict()->assertJsonPath('error.code', 'lesson_revision_released');
         $this->actingAs($teacher)->postJson($base.'/lessons/'.$lessonId.'/publish', [
             'published_revision_id' => $revisionId,
         ])->assertOk()->assertJsonPath('data.status', 'published');
@@ -67,6 +72,66 @@ class TeacherLessonAssessmentAuthoringApiTest extends TestCase
         $this->actingAs($teacher)->postJson($base.'/lessons/'.$lessonId.'/publish', [
             'published_revision_id' => $revisionId,
         ])->assertOk()->assertJsonPath('data.status', 'published');
+    }
+
+    public function test_teacher_revision_state_rejects_stale_metadata_and_marks_lossy_shapes(): void
+    {
+        [$teacher, $assignment, $curriculum] = $this->fixture();
+        $version = $this->version($curriculum, 'draft');
+        $topic = $this->topic($version);
+        $otherTopic = $this->topic($version);
+        $base = $this->versionUri($assignment, $curriculum, $version);
+        $lessonId = $this->actingAs($teacher)->postJson($base.'/lessons', ['title' => 'CAS lesson'])
+            ->assertCreated()->json('data.id');
+        $list = $base.'/lessons/'.$lessonId.'/revisions';
+        $fields = array_replace($this->lessonRevisionPayload($topic), [
+            'content_payload' => ['blocks' => [['type' => 'text', 'value' => 'نص عربي']]],
+        ]);
+        $id = $this->postJson($list, $fields)->assertCreated()->assertJsonMissingPath('data.revision_state')->json('data.id');
+        $uri = $list.'/'.$id;
+        $state = $this->getJson($list)->assertOk()
+            ->assertJsonPath('data.0.content_payload_shape_preserved', true)
+            ->json('data.0.revision_state');
+        $this->assertMatchesRegularExpression('/\Alr1:[0-9a-f]{64}\z/', $state);
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.revision_state', $state);
+        $this->putJson($uri, $fields + ['expected_revision_state' => $state])
+            ->assertOk()->assertJsonPath('data.revision_state', $state);
+
+        foreach (['revision_number' => 2, 'primary_topic_id' => $otherTopic->id, 'content_schema_version' => 2] as $field => $value) {
+            $changed = array_replace($fields, [$field => $value]);
+            $next = $this->putJson($uri, $changed)->assertOk()->json('data.revision_state');
+            $this->assertNotSame($state, $next);
+            $this->putJson($uri, $fields + ['expected_revision_state' => $state])
+                ->assertConflict()->assertJsonPath('error.code', 'lesson_revision_stale');
+            $this->getJson($list)->assertOk()->assertJsonPath('data.0.'.$field, $value)
+                ->assertJsonPath('data.0.revision_state', $next);
+            $state = $next;
+            $fields = $changed;
+        }
+
+        foreach ([null, '', 1, 'not-a-state'] as $invalid) {
+            $this->putJson($uri, $fields + ['expected_revision_state' => $invalid])->assertUnprocessable();
+        }
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.revision_state', $state);
+        $this->actingAs($this->user('teacher'))->getJson($list)->assertNotFound();
+        $this->putJson($uri, $fields + ['expected_revision_state' => $state])->assertNotFound();
+
+        $this->actingAs($teacher);
+        DB::update('update lesson_revisions set content_payload = ?::jsonb where id = ?', [
+            '{"blocks":{"0":{"type":"text","value":"نص عربي"}}}', $id,
+        ]);
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.content_payload_shape_preserved', false)
+            ->assertJsonPath('data.0.content_payload.blocks.0.value', 'نص عربي');
+        $this->putJson($uri, $fields + ['expected_revision_state' => $state])
+            ->assertConflict()->assertJsonPath('error.code', 'lesson_revision_stale');
+        $this->assertSame('object', DB::scalar("select jsonb_typeof(content_payload->'blocks') from lesson_revisions where id = ?", [$id]));
+
+        // Omission still permits a previously opened legacy writer to replace a guarded save.
+        $current = $this->getJson($list)->assertOk()->json('data.0.revision_state');
+        $this->putJson($uri, $fields + ['expected_revision_state' => $current])->assertOk();
+        $legacy = array_replace($fields, ['content_payload' => ['body' => 'unguarded client']]);
+        $this->putJson($uri, $legacy)->assertOk();
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.content_payload.body', 'unguarded client');
     }
 
     public function test_teacher_authors_assessment_revision_skills_and_lifecycle(): void

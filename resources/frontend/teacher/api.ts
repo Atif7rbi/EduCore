@@ -520,7 +520,7 @@ export function updateTeacherLessonRevision(
     curriculumVersionId: string,
     lessonId: string,
     revisionId: string,
-    payload: import('./types').TeacherLessonRevisionPayload,
+    payload: import('./types').TeacherLessonRevisionPayload & { expected_revision_state: string },
 ): Promise<import('./types').TeacherLessonRevision> {
     return teacherApiRequest({
         method: 'PUT',

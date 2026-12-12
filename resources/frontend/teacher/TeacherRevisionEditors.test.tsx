@@ -21,8 +21,10 @@ import {
 import {
     TeacherLessonRevisionEditor,
 } from './TeacherLessonRevisionEditor';
+import { EduCoreApiError } from '../api/errors';
 
 interface RequestConfig {
+    data?: unknown;
     method: string;
     url: string;
 }
@@ -109,6 +111,61 @@ describe('Teacher revision editors', () => {
         expect(apiRequestMock.mock.calls.filter(
             ([request]) => request.method === 'POST',
         )).toHaveLength(0);
+    });
+
+    it('submits the opened state and preserves unsaved text on a stale conflict', async () => {
+        const state = `lr1:${'a'.repeat(64)}`;
+        const next = `lr1:${'b'.repeat(64)}`;
+        let changed = false;
+        const requests: RequestConfig[] = [];
+        apiRequestMock.mockImplementation(async (request: RequestConfig) => {
+            if (request.method === 'PUT') {
+                requests.push(request);
+                changed = true;
+                throw new EduCoreApiError({
+                    status: 409, code: 'lesson_revision_stale', message: 'Conflict.', requestId: null,
+                });
+            }
+            if (request.url.endsWith('/topics')) {
+                return [{ id: 'topic-a', name: 'موضوع', curriculum_version_id: 'version-a' }];
+            }
+            if (request.url.endsWith('/revisions')) {
+                return [{
+                    id: 'revision-a', lesson_id: 'lesson-a', curriculum_version_id: 'version-a',
+                    revision_number: 1, primary_topic_id: 'topic-a', content_schema_version: 1,
+                    content_payload: { body: changed ? 'نص الخادم' : 'النص الأصلي' },
+                    released_at: null, content_payload_shape_preserved: true, revision_state: changed ? next : state,
+                }];
+            }
+            return [];
+        });
+        renderEditor('lesson');
+        fireEvent.click(await screen.findByRole('button', { name: 'تعديل' }));
+        const text = screen.getByLabelText('محتوى نسخة الدرس JSON');
+        fireEvent.change(text, { target: { value: '{"body":"تعديلي"}' } });
+        fireEvent.click(screen.getByRole('button', { name: 'حفظ التعديل' }));
+        await screen.findByText(/بقيت تعديلاتك هنا/);
+        expect((await screen.findByLabelText<HTMLTextAreaElement>('النسخة الحالية على الخادم')).value).toContain('نص الخادم');
+        expect(text).toHaveValue('{"body":"تعديلي"}');
+        expect(screen.getByRole('button', { name: 'حفظ التعديل' })).toBeDisabled();
+        expect(requests).toHaveLength(1);
+        expect(requests[0].data).toMatchObject({
+            expected_revision_state: state, content_payload: { body: 'تعديلي' },
+        });
+    });
+
+    it('blocks a projected array when the stored JSON object shape would be lost', async () => {
+        apiRequestMock.mockImplementation(async (request: RequestConfig) => request.url.endsWith('/revisions')
+            ? [{
+                id: 'revision-a', lesson_id: 'lesson-a', curriculum_version_id: 'version-a',
+                revision_number: 1, primary_topic_id: 'topic-a', content_schema_version: 1,
+                content_payload: { blocks: [{ type: 'text', value: 'نص' }] }, released_at: null,
+                revision_state: `lr1:${'a'.repeat(64)}`, content_payload_shape_preserved: false,
+            }]
+            : []);
+        renderEditor('lesson');
+        expect(await screen.findByRole('button', { name: 'تعديل' })).toBeDisabled();
+        expect(screen.queryByLabelText('محتوى نسخة الدرس JSON')).not.toBeInTheDocument();
     });
 
     it('does not submit invalid assessment JSON to the backend', async () => {

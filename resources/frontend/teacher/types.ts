@@ -96,6 +96,8 @@ export interface TeacherLessonRevision {
     content_payload: Record<string, unknown>;
     content_schema_version: number;
     released_at: string | null;
+    revision_state?: string;
+    content_payload_shape_preserved?: boolean;
 }
 
 export interface TeacherLessonRevisionSkill {

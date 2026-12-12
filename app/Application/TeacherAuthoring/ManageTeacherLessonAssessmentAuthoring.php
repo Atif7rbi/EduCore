@@ -57,14 +57,18 @@ class ManageTeacherLessonAssessmentAuthoring
         });
     }
 
-    public function updateLessonRevision(string $actor, string $assignment, string $curriculum, string $version, string $lesson, string $revision, int $number, string $topic, array $content, int $schema): LessonRevision
+    public function updateLessonRevision(string $actor, string $assignment, string $curriculum, string $version, string $lesson, string $revision, int $number, string $topic, array $content, int $schema, ?string $expectedState = null): LessonRevision
     {
-        return $this->transactions->run(function () use ($actor, $assignment, $curriculum, $version, $lesson, $revision, $number, $topic, $content, $schema): LessonRevision {
+        return $this->transactions->run(function () use ($actor, $assignment, $curriculum, $version, $lesson, $revision, $number, $topic, $content, $schema, $expectedState): LessonRevision {
             $v = $this->lockVersion($actor, $assignment, $curriculum, $version);
             $this->draft($v);
             $l = $this->lesson($lesson, $v);
             $r = $this->lessonRevision($revision, $l, $v);
             $this->unreleased($r->released_at, 'lesson_revision_released');
+            if ($expectedState !== null && ! hash_equals($r->revisionState(), $expectedState)) {
+                throw new TeacherAuthoringConflict('lesson_revision_stale', 'The draft lesson revision changed.');
+            }
+
             $t = $this->topic($topic, $v);
             $r->update(['revision_number' => $number, 'primary_topic_id' => $t->id, 'content_payload' => $content, 'content_schema_version' => $schema]);
 
