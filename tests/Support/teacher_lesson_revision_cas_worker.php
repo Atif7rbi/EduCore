@@ -8,29 +8,14 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\CasPostgresFixture;
 
 require __DIR__.'/../../vendor/autoload.php';
 
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(ConsoleKernel::class)->bootstrap();
 $payload = json_decode(base64_decode($argv[1], true), true, 512, JSON_THROW_ON_ERROR);
-$identity = DB::selectOne(
-    "select current_database() as database_name, current_user as database_user,
-        pg_backend_pid() as pid, current_setting('cluster_name') as cluster,
-        current_setting('server_version_num')::int / 10000 as major,
-        inet_server_addr() is null as local_socket,
-        current_setting('transaction_isolation') as isolation",
-);
-
-if (! $app->environment('testing')
-    || $identity->cluster !== 'PX-STUDIO-S2-CAS-TEST'
-    || $identity->database_name !== 'sewaellf_educore_test'
-    || $identity->database_user !== 'sewaellf_educore_Admin'
-    || (int) $identity->major !== 16
-    || $identity->local_socket !== true
-    || $identity->isolation !== 'read committed') {
-    throw new RuntimeException('Unexpected CAS worker database identity.');
-}
+$identity = CasPostgresFixture::assertSafe();
 
 $write = static function (string $file, array $data): void {
     $temporary = $file.'.tmp';

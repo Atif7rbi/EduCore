@@ -9,11 +9,11 @@ use App\Models\Lesson;
 use App\Models\LessonRevision;
 use App\Models\Topic;
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\CreatesOwnedCurriculumFixtures;
 use Tests\Concerns\ResetsDedicatedTestDatabase;
+use Tests\Support\CasPostgresFixture;
 use Tests\Support\PostgresProcessBarrier;
 use Tests\TestCase;
 
@@ -29,6 +29,14 @@ class TeacherLessonRevisionCasTest extends TestCase
     protected function tearDown(): void
     {
         if ($this->verifiedFixture) {
+            try {
+                CasPostgresFixture::assertSafe();
+            } catch (\Throwable $exception) {
+                parent::tearDown();
+
+                throw $exception;
+            }
+
             $this->resetDisposableFixture();
 
             return;
@@ -145,15 +153,8 @@ class TeacherLessonRevisionCasTest extends TestCase
     {
         parent::setUp();
 
-        // The inherited cleanup runs destructive migrations. Only use it on the private socket.
-        $identity = DB::selectOne("select current_setting('cluster_name') as name,
-            current_setting('server_version_num')::int / 10000 as major,
-            inet_server_addr() is null as local_socket, current_database() as database_name, current_user as role");
-        $this->assertSame('PX-STUDIO-S2-CAS-TEST', $identity->name);
-        $this->assertSame(16, (int) $identity->major);
-        $this->assertTrue($identity->local_socket);
-        $this->assertSame('sewaellf_educore_test', $identity->database_name);
-        $this->assertSame('sewaellf_educore_Admin', $identity->role);
+        // The inherited cleanup runs destructive migrations after a verified test.
+        CasPostgresFixture::assertSafe();
         $this->verifiedFixture = true;
     }
 }
