@@ -577,6 +577,40 @@ describe('LessonPage', () => {
         ).toBeInTheDocument();
     });
 
+    it('renders legacy and partial content in order without writing progress', async () => {
+        const lesson = lessonFixture();
+        apiRequestMock.mockImplementation(({ method, url }: { method: string; url: string }) => {
+            if (method === 'GET' && url === '/api/lessons/lesson-1') {
+                return Promise.resolve({
+                    ...lesson,
+                    published_revision: {
+                        ...lesson.published_revision,
+                        content_payload: { blocks: [
+                            { type: 'paragraph', text: 'فقرة قديمة\n🌱' },
+                            { type: 'widget', text: 'محتوى مخفي' },
+                            { type: 'text', value: 'فقرة حديثة 𐐷', metadata: ['keep'] },
+                        ] },
+                    },
+                });
+            }
+            if (method === 'GET' && url === '/api/lessons/lesson-1/progress') return Promise.resolve(null);
+            throw new Error(`Unexpected request ${method} ${url}`);
+        });
+
+        renderPage();
+        const article = await screen.findByRole('article', { name: 'محتوى الدرس' });
+        expect(article).toHaveAttribute('dir', 'rtl');
+        expect([...article.querySelectorAll('.lesson-article__paragraph')].map((item) => item.textContent))
+            .toEqual(['فقرة قديمة\n🌱', 'فقرة حديثة 𐐷']);
+        expect(screen.getByText(/بعض محتوى هذا الدرس/)).toBeVisible();
+        expect(screen.queryByText('محتوى مخفي')).not.toBeInTheDocument();
+        expect(article.querySelector('button')).toBeNull();
+        expect(apiRequestMock.mock.calls.map(([request]) => [request.method, request.url])).toEqual([
+            ['GET', '/api/lessons/lesson-1'],
+            ['GET', '/api/lessons/lesson-1/progress'],
+        ]);
+    });
+
     it('shows request id and retries a failed lesson request', async () => {
         let lessonRequests = 0;
 

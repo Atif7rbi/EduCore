@@ -2,6 +2,7 @@ import {
     FormEvent,
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from 'react';
 import {
@@ -23,6 +24,9 @@ import {
     fetchTeacherLessonRevisions,
     fetchTeacherLessons,
     publishTeacherLesson,
+    teacherAssignmentsKey,
+    teacherCurriculaKey,
+    teacherCurriculumVersionsKey,
     teacherLessonRevisionsKey,
     teacherLessonsKey,
     unpublishTeacherLesson,
@@ -31,11 +35,15 @@ import {
 import {
     TeacherLessonRevisionEditor,
 } from './TeacherLessonRevisionEditor';
+import { TeacherStudio } from './TeacherStudio';
 import type {
     TeacherContext,
 } from './TeacherContextSelector';
 import type {
+    TeacherCurriculum,
+    TeacherCurriculumVersion,
     TeacherLesson,
+    TeacherSubjectAssignment,
 } from './types';
 
 interface TeacherLessonsPanelProps {
@@ -75,6 +83,10 @@ export function TeacherLessonsPanel({
     const [editorDirty, setEditorDirty] = useState(false);
     const [publishTargetId, setPublishTargetId] = useState<string | null>(null);
     const [publishedRevisionId, setPublishedRevisionId] = useState('');
+    const [studioOpen, setStudioOpen] = useState(false);
+    const [studioDirty, setStudioDirty] = useState(false);
+    const studioTrigger = useRef<HTMLButtonElement>(null);
+    const restoreStudioFocus = useRef(false);
 
     const key = teacherLessonsKey(
         authenticatedUserId,
@@ -129,6 +141,7 @@ export function TeacherLessonsPanel({
     const dirty = createOpen
         || editingLesson !== null
         || editorDirty
+        || studioDirty
         || title !== ''
         || description !== ''
         || displayOrder !== '0';
@@ -138,6 +151,14 @@ export function TeacherLessonsPanel({
 
         return () => onDirtyChange(false);
     }, [dirty, onDirtyChange]);
+
+    useEffect(() => {
+        const trigger = studioTrigger.current;
+        if (!studioOpen && restoreStudioFocus.current && trigger && !trigger.disabled) {
+            trigger.focus();
+            restoreStudioFocus.current = false;
+        }
+    }, [studioOpen, dirty]);
 
     useEffect(() => {
         if (isUnavailable(lessonsQuery.error)) {
@@ -273,6 +294,38 @@ export function TeacherLessonsPanel({
         }
     }
 
+    if (studioOpen) {
+        const { assignmentId, curriculumId, curriculumVersionId } = context;
+        const assignment = queryClient.getQueryData<TeacherSubjectAssignment[]>(
+            teacherAssignmentsKey(authenticatedUserId),
+        )?.find((item) => item.id === assignmentId);
+        const curriculum = queryClient.getQueryData<TeacherCurriculum[]>(
+            teacherCurriculaKey(authenticatedUserId, assignmentId),
+        )?.find((item) => item.id === curriculumId);
+        const version = queryClient.getQueryData<TeacherCurriculumVersion[]>(
+            teacherCurriculumVersionsKey(authenticatedUserId, assignmentId, curriculumId),
+        )?.find((item) => item.id === curriculumVersionId);
+
+        return (
+            <TeacherStudio
+                key={JSON.stringify([authenticatedUserId, assignmentId, curriculumId, curriculumVersionId])}
+                authenticatedUserId={authenticatedUserId}
+                context={context}
+                lessons={lessons}
+                subjectLabel={assignment?.subject.name}
+                curriculumLabel={curriculum?.name}
+                versionLabel={version?.label}
+                onDirtyChange={setStudioDirty}
+                onContextUnavailable={onContextUnavailable}
+                onLifecycleConflict={onLifecycleConflict}
+                onClose={() => {
+                    restoreStudioFocus.current = true;
+                    setStudioOpen(false);
+                }}
+            />
+        );
+    }
+
     return (
         <Surface className="foundation-card">
             <div className="foundation-stack">
@@ -282,6 +335,19 @@ export function TeacherLessonsPanel({
                         أنشئ مسودات الدروس ثم حرّر النسخ وأصدرها قبل النشر.
                     </p>
                 </div>
+
+                {lessonsQuery.isSuccess ? (
+                    <Button
+                        ref={studioTrigger}
+                        type="button"
+                        variant="secondary"
+                        disabled={dirty || selectedLessonId !== null || publishTargetId !== null
+                            || create.isPending || update.isPending || publish.isPending || unpublish.isPending}
+                        onClick={() => setStudioOpen(true)}
+                    >
+                        فتح استوديو المعلّم
+                    </Button>
+                ) : null}
 
                 {!editable ? <Feedback>هذا الإصدار للقراءة فقط.</Feedback> : (
                     <Button type="button" onClick={() => {
