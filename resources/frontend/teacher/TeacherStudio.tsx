@@ -319,6 +319,9 @@ export function TeacherStudio({
         setMobilePanel(null);
     }
 
+    const saveMessage = status !== 'idle' && !(status === 'saved' && dirty) ? saveMessages[status]
+        : dirty ? 'تعديلات غير محفوظة' : opened ? 'النسخة المحفوظة' : 'اختر درساً ونسخة لفتحها';
+
     return (
         <section className="teacher-studio" dir="rtl" lang="ar" aria-labelledby={id + '-heading'} onKeyDown={closeMobilePanel}>
             <header className="teacher-studio__mast">
@@ -338,10 +341,9 @@ export function TeacherStudio({
                         <li>{curriculumLabel || 'المنهج المحدد'}</li>
                         <li>{versionLabel || 'إصدار المنهج المحدد'} · {versionStates[context.versionStatus]}</li>
                     </ul>
-                    <p role="status">
-                        {status !== 'idle' && !(status === 'saved' && dirty) ? saveMessages[status]
-                            : dirty ? 'تعديلات غير محفوظة' : opened ? 'النسخة المحفوظة' : 'اختر درساً ونسخة لفتحها'}
-                    </p>
+                    <div role="status" aria-live="off">
+                        <div aria-live="polite" aria-atomic="true">{saveMessage}</div>
+                    </div>
                 </div>
                 <div className="teacher-studio__modes" role="group" aria-label="وضع الاستوديو">
                     {modes.map(([value, label]) => (

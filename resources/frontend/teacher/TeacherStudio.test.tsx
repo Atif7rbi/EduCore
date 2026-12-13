@@ -147,12 +147,18 @@ describe('Teacher Studio presentation', () => {
             { type: 'text', value: unicode },
             { type: 'text', value: 'تتغير طريقة التقسيم، وتبقى الكمية نفسها.' },
         ] } };
+        const saveStatus = screen.getByText('تعديلات غير محفوظة');
+        expect(saveStatus).toHaveAttribute('aria-live', 'polite');
+        expect(saveStatus).toHaveAttribute('aria-atomic', 'true');
+        expect(saveStatus.closest('[role="status"]')).toHaveAttribute('aria-live', 'off');
         writes.mockImplementationOnce(async () => {
             reads.mockResolvedValue([updated]);
             return updated;
         });
         await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }));
-        expect(await screen.findByText('تم حفظ المسودة والتحقق منها.')).toBeVisible();
+        const success = await screen.findByText('تم حفظ المسودة والتحقق منها.');
+        expect(success).toBeVisible();
+        expect(success).toBe(saveStatus);
         expect(writes).toHaveBeenCalledExactlyOnceWith('assignment-a', 'curriculum-a', 'version-a', 'lesson-a', 'revision-a', {
             expected_revision_state: fingerprint('a'), revision_number: 1, primary_topic_id: 'topic-a',
             content_schema_version: 1, content_payload: updated.content_payload,
@@ -188,10 +194,13 @@ describe('Teacher Studio presentation', () => {
         await open(user);
         const input = screen.getAllByRole('textbox', { name: /نص الفقرة/ })[0];
         fireEvent.change(input, { target: { value: 'نص غير محفوظ' } });
+        const saveStatus = screen.getByText('تعديلات غير محفوظة');
         writes.mockRejectedValueOnce(new EduCoreApiError({ status, code: 'conflict', message: 'test', requestId: null }));
         const save = screen.getByRole('button', { name: 'حفظ المسودة' });
         await user.click(save);
-        expect(await screen.findByText(/بقيت تعديلاتك/)).toBeVisible();
+        const message = await screen.findByText(/بقيت تعديلاتك/);
+        expect(message).toBeVisible();
+        if (status === 409) expect(message).toBe(saveStatus);
         expect(input).toHaveValue('نص غير محفوظ');
         expect(onDirtyChange).toHaveBeenLastCalledWith(true);
         expect(writes).toHaveBeenCalledTimes(1);
