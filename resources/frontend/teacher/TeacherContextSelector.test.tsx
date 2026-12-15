@@ -3,6 +3,7 @@ import {
     QueryClientProvider,
 } from '@tanstack/react-query';
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -22,6 +23,7 @@ import {
     fetchTeacherAssignments,
     fetchTeacherCurricula,
     fetchTeacherCurriculumVersions,
+    teacherCurriculumVersionsKey,
 } from './api';
 import {
     TeacherContextSelector,
@@ -162,6 +164,7 @@ describe('TeacherContextSelector', () => {
         ]);
         versionsMock.mockResolvedValue([
             version('version-a'),
+            { ...version('version-b'), version_number: 2 },
         ]);
 
         const {
@@ -184,7 +187,7 @@ describe('TeacherContextSelector', () => {
                 option.textContent,
             ),
         ).toEqual([
-            'اختر تعيين المادة',
+            'اختر المادة',
             'Subject assignment-a',
             'Subject assignment-b',
             'Subject assignment-inactive',
@@ -196,6 +199,12 @@ describe('TeacherContextSelector', () => {
                 name: 'Subject assignment-inactive',
             }),
         ).toBeDisabled();
+        const assignmentSelect = screen.getByRole('combobox', { name: 'تعيين المادة' });
+        const curriculumSelect = screen.getByRole('combobox', { name: 'المنهج' });
+        const versionSelect = screen.getByRole('combobox', { name: 'إصدار المنهج' });
+        expect(assignmentSelect).toHaveAccessibleDescription('اختر تعيين المادة أولًا.');
+        expect(curriculumSelect).not.toHaveAttribute('aria-describedby');
+        expect(versionSelect).not.toHaveAttribute('aria-describedby');
 
         fireEvent.change(
             screen.getByLabelText('تعيين المادة'),
@@ -213,6 +222,9 @@ describe('TeacherContextSelector', () => {
                 }),
             ).toBeInTheDocument();
         });
+        expect(assignmentSelect).not.toHaveAttribute('aria-describedby');
+        expect(curriculumSelect).toHaveAccessibleDescription('يحدد المنهج الإصدارات المتاحة.');
+        expect(versionSelect).not.toHaveAttribute('aria-describedby');
 
         fireEvent.change(
             screen.getByLabelText('المنهج'),
@@ -230,6 +242,10 @@ describe('TeacherContextSelector', () => {
                 }),
             ).toBeInTheDocument();
         });
+        expect(curriculumSelect).not.toHaveAttribute('aria-describedby');
+        expect(versionSelect).toHaveAccessibleDescription('يحدد إصدار المنهج أدوات التأليف المتاحة.');
+        expect(versionSelect).toHaveValue('');
+        expect(onContextResolved).not.toHaveBeenCalled();
 
         fireEvent.change(
             screen.getByLabelText('إصدار المنهج'),
@@ -248,6 +264,231 @@ describe('TeacherContextSelector', () => {
                 versionStatus: 'draft',
             });
         });
+        for (const select of [assignmentSelect, curriculumSelect, versionSelect]) {
+            expect(select).not.toHaveAttribute('aria-describedby');
+        }
+        expect(screen.queryByText('اختر تعيين المادة أولًا.')).not.toBeInTheDocument();
+        expect(screen.queryByText('يحدد المنهج الإصدارات المتاحة.')).not.toBeInTheDocument();
+        expect(screen.queryByText('يحدد إصدار المنهج أدوات التأليف المتاحة.')).not.toBeInTheDocument();
+    });
+
+    it.each(['draft', 'published'] as const)(
+        'prefills one fresh %s version and requires an explicit guarded open',
+        async (status) => {
+            assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+            curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+            versionsMock.mockResolvedValue([{ ...version('version-a'), status }]);
+            const beforeChange = vi.fn()
+                .mockReturnValueOnce(true)
+                .mockReturnValueOnce(false)
+                .mockReturnValueOnce(true);
+            const { onContextResolved } = renderSelector({
+                assignmentId: 'assignment-a',
+                onBeforeContextChange: beforeChange,
+            });
+
+            await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+            fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+            const open = await screen.findByRole('button', { name: 'فتح سياق التأليف' });
+            expect(screen.getByLabelText('إصدار المنهج')).toHaveValue('version-a');
+            expect(onContextResolved).not.toHaveBeenCalled();
+            expect(beforeChange).toHaveBeenCalledTimes(1);
+            expect(versionsMock).toHaveBeenCalledTimes(1);
+
+            fireEvent.click(open);
+            expect(onContextResolved).not.toHaveBeenCalled();
+            expect(open).toBeInTheDocument();
+            fireEvent.click(open);
+            expect(beforeChange).toHaveBeenCalledTimes(3);
+            expect(onContextResolved).toHaveBeenCalledExactlyOnceWith({
+                assignmentId: 'assignment-a', curriculumId: 'curriculum-a',
+                curriculumVersionId: 'version-a', versionStatus: status,
+            });
+            expect(open).not.toBeInTheDocument();
+            expect(versionsMock).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it.each([
+        { state: 'empty', versions: [], feedback: 'لا توجد إصدارات متاحة لهذا المنهج.' },
+        { state: 'retired', versions: [{ ...version('version-a'), status: 'retired' as const }] },
+        { state: 'multiple', versions: [version('version-a'), { ...version('retired'), status: 'retired' as const }] },
+        { state: 'wrong parent', versions: [version('version-a', 'curriculum-b')] },
+        { state: 'malformed', versions: [{ ...version('version-a'), id: '' }], feedback: 'تعذر تحميل إصدارات المنهج.' },
+        { state: '403', error: { status: 403 }, feedback: 'تعذر تحميل إصدارات المنهج.' },
+        { state: '404', error: { status: 404 }, feedback: 'تعذر تحميل إصدارات المنهج.' },
+    ])('does not prefill a $state result', async ({ state, versions, error, feedback }) => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+        if (error) versionsMock.mockRejectedValue(error);
+        else versionsMock.mockResolvedValue(versions ?? []);
+        const { onContextResolved } = renderSelector({ assignmentId: 'assignment-a' });
+        await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+        fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+        if (feedback) await screen.findByText(feedback);
+        else await screen.findByRole('option', { name: 'الإصدار 1 — Version version-a' });
+        const versionSelect = screen.getByLabelText('إصدار المنهج');
+        expect(versionSelect).toHaveValue('');
+        expect(screen.queryByRole('button', { name: 'فتح سياق التأليف' })).not.toBeInTheDocument();
+        expect(onContextResolved).not.toHaveBeenCalled();
+        if (state === 'retired') {
+            fireEvent.change(versionSelect, { target: { value: 'version-a' } });
+            expect(onContextResolved).toHaveBeenCalledWith(expect.objectContaining({
+                curriculumVersionId: 'version-a', versionStatus: 'retired',
+            }));
+        }
+    });
+
+    it('does not prefill cached-only data or make another read for prefill', async () => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+        const { client, onContextResolved } = renderSelector({ assignmentId: 'assignment-a' });
+        const key = teacherCurriculumVersionsKey('teacher-a', 'assignment-a', 'curriculum-a');
+        client.setQueryDefaults(key, { staleTime: Infinity });
+        client.setQueryData(key, [version('version-a')]);
+        await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+        fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+        await screen.findByRole('option', { name: 'الإصدار 1 — Version version-a' });
+        expect(screen.getByLabelText('إصدار المنهج')).toHaveValue('');
+        expect(versionsMock).not.toHaveBeenCalled();
+        expect(onContextResolved).not.toHaveBeenCalled();
+    });
+
+    it('keeps an explicitly cleared version blank through refresh and permits manual choice', async () => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+        versionsMock.mockResolvedValue([version('version-a')]);
+        const { client, onContextResolved } = renderSelector({ assignmentId: 'assignment-a' });
+        const key = teacherCurriculumVersionsKey('teacher-a', 'assignment-a', 'curriculum-a');
+        await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+        fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+        await screen.findByRole('button', { name: 'فتح سياق التأليف' });
+        const versionSelect = screen.getByLabelText('إصدار المنهج');
+        fireEvent.change(versionSelect, { target: { value: '' } });
+        await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+        expect(versionSelect).toHaveValue('');
+        expect(screen.queryByRole('button', { name: 'فتح سياق التأليف' })).not.toBeInTheDocument();
+        fireEvent.change(versionSelect, { target: { value: 'version-a' } });
+        versionsMock.mockResolvedValue([version('version-a'), { ...version('version-b'), version_number: 2 }]);
+        await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+        expect(versionSelect).toHaveValue('version-a');
+        expect(onContextResolved).toHaveBeenCalledTimes(1);
+    });
+
+    it('discards an obsolete A response after selecting A, B and A again', async () => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        curriculaMock.mockResolvedValue([curriculum('curriculum-a'), curriculum('curriculum-b')]);
+        let resolveOld!: (versions: ReturnType<typeof version>[]) => void;
+        let resolveNew!: (versions: ReturnType<typeof version>[]) => void;
+        versionsMock
+            .mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }))
+            .mockResolvedValueOnce([version('version-b', 'curriculum-b')])
+            .mockReturnValueOnce(new Promise((resolve) => { resolveNew = resolve; }));
+        const { onContextResolved } = renderSelector({ assignmentId: 'assignment-a' });
+        await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+        const curriculumSelect = screen.getByLabelText('المنهج');
+        fireEvent.change(curriculumSelect, { target: { value: 'curriculum-a' } });
+        await waitFor(() => expect(versionsMock).toHaveBeenCalledTimes(1));
+        fireEvent.change(curriculumSelect, { target: { value: 'curriculum-b' } });
+        await screen.findByRole('button', { name: 'فتح سياق التأليف' });
+        fireEvent.change(curriculumSelect, { target: { value: 'curriculum-a' } });
+        await waitFor(() => expect(versionsMock).toHaveBeenCalledTimes(3));
+        expect(versionsMock.mock.calls[0][2]?.aborted).toBe(true);
+        await act(async () => resolveOld([version('version-old')]));
+        expect(screen.getByLabelText('إصدار المنهج')).toHaveValue('');
+        expect(screen.queryByRole('button', { name: 'فتح سياق التأليف' })).not.toBeInTheDocument();
+        await act(async () => resolveNew([version('version-current')]));
+        await screen.findByRole('button', { name: 'فتح سياق التأليف' });
+        expect(screen.getByLabelText('إصدار المنهج')).toHaveValue('version-current');
+        expect(onContextResolved).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { event: 'history entry', principal: 'teacher-a', navigationKey: 'history' },
+        { event: 'principal change', principal: 'teacher-b', navigationKey: 'initial' },
+    ])('drops a pending intent after a $event even if the scope IDs still match', async ({ principal, navigationKey }) => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+        let resolveRead!: (versions: ReturnType<typeof version>[]) => void;
+        versionsMock.mockReturnValue(new Promise((resolve) => { resolveRead = resolve; }));
+        const view = renderSelector({ assignmentId: 'assignment-a', navigationKey: 'initial' });
+        await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+        fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+        await waitFor(() => expect(versionsMock).toHaveBeenCalled());
+
+        view.rerender(
+            <QueryClientProvider client={view.client}>
+                <TeacherContextSelector
+                    authenticatedUserId={principal}
+                    assignmentId="assignment-a"
+                    curriculumId={null}
+                    curriculumVersionId={null}
+                    navigationKey={navigationKey}
+                    onContextResolved={view.onContextResolved}
+                    onContextUnavailable={view.onContextUnavailable}
+                />
+            </QueryClientProvider>,
+        );
+        await act(async () => resolveRead([version('version-a')]));
+        await screen.findByRole('option', { name: 'الإصدار 1 — Version version-a' });
+        expect(screen.getByLabelText('إصدار المنهج')).toHaveValue('');
+        expect(screen.queryByRole('button', { name: 'فتح سياق التأليف' })).not.toBeInTheDocument();
+        expect(view.onContextResolved).not.toHaveBeenCalled();
+    });
+
+    it('withdraws a prefill if its version list changes and permits a different manual choice', async () => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+        versionsMock.mockResolvedValue([version('version-a')]);
+        const { client, onContextResolved } = renderSelector({ assignmentId: 'assignment-a' });
+        await screen.findByRole('option', { name: 'Curriculum curriculum-a' });
+        fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+        const open = await screen.findByRole('button', { name: 'فتح سياق التأليف' });
+        versionsMock.mockResolvedValue([version('version-a'), { ...version('version-b'), version_number: 2 }]);
+        await act(async () => {
+            await client.invalidateQueries({
+                queryKey: teacherCurriculumVersionsKey('teacher-a', 'assignment-a', 'curriculum-a'),
+            });
+        });
+        await screen.findByRole('option', { name: 'الإصدار 2 — Version version-b' });
+        const versionSelect = screen.getByLabelText('إصدار المنهج');
+        expect(open).not.toBeInTheDocument();
+        expect(versionSelect).toHaveValue('');
+        expect(onContextResolved).not.toHaveBeenCalled();
+        fireEvent.change(versionSelect, { target: { value: 'version-b' } });
+        expect(onContextResolved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            curriculumVersionId: 'version-b',
+        }));
+    });
+
+    it.each([
+        { level: 'curriculum', empty: true, name: 'المنهج', message: 'لا توجد مناهج متاحة لهذا التعيين.' },
+        { level: 'curriculum', empty: false, name: 'المنهج', message: 'تعذر تحميل المناهج.' },
+        { level: 'version', empty: true, name: 'إصدار المنهج', message: 'لا توجد إصدارات متاحة لهذا المنهج.' },
+        { level: 'version', empty: false, name: 'إصدار المنهج', message: 'تعذر تحميل إصدارات المنهج.' },
+    ])('describes the disabled $level field using its only Feedback (empty: $empty)', async ({ level, empty, name, message }) => {
+        assignmentsMock.mockResolvedValue([assignment('assignment-a')]);
+        if (level === 'version') {
+            curriculaMock.mockResolvedValue([curriculum('curriculum-a')]);
+        }
+        const mock = level === 'curriculum' ? curriculaMock : versionsMock;
+        if (empty) {
+            mock.mockResolvedValue([]);
+        } else {
+            mock.mockRejectedValue(new Error('Synthetic read failure'));
+        }
+        renderSelector({
+            assignmentId: 'assignment-a',
+            curriculumId: level === 'version' ? 'curriculum-a' : null,
+        });
+
+        const feedback = await screen.findByText(message, { exact: true });
+        const select = screen.getByRole('combobox', { name });
+        expect(select).toBeDisabled();
+        expect(select).toHaveAttribute('aria-describedby', feedback.id);
+        expect(select).toHaveAccessibleDescription(message);
+        expect(feedback).toHaveAttribute('role', empty ? 'status' : 'alert');
+        expect(screen.getAllByText(message, { exact: true })).toHaveLength(1);
     });
 
     it('restores a valid scoped URL only after every parent collection validates it', async () => {

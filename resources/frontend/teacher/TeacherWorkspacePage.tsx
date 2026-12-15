@@ -1,4 +1,5 @@
 import {
+    type FocusEvent,
     useCallback,
     useEffect,
     useLayoutEffect,
@@ -112,6 +113,26 @@ function navigationTarget(location: {
     search: string;
 }): string {
     return location.pathname + location.search + location.hash;
+}
+
+function revealFocusedSection({ currentTarget: strip, target }: FocusEvent<HTMLElement>) {
+    if (
+        !(target instanceof HTMLButtonElement)
+        || target.parentElement !== strip
+        || !target.matches('.teacher-workspace-sections__item:focus-visible')
+    ) {
+        return;
+    }
+
+    const stripLeft = strip.getBoundingClientRect().left + strip.clientLeft;
+    const stripRight = stripLeft + strip.clientWidth;
+    const button = target.getBoundingClientRect();
+
+    if (button.left < stripLeft) {
+        strip.scrollBy({ left: button.left - stripLeft, behavior: 'instant' });
+    } else if (button.right > stripRight) {
+        strip.scrollBy({ left: button.right - stripRight, behavior: 'instant' });
+    }
 }
 
 interface UnsavedNavigationGuardProps {
@@ -503,7 +524,9 @@ export function TeacherWorkspacePage() {
                     type="button"
                     variant="secondary"
                 >
-                    {studioContextExpanded ? 'طيّ سياق التأليف' : 'تغيير سياق التأليف'}
+                    {studioContextExpanded
+                        ? 'إخفاء اختيارات سياق التأليف'
+                        : 'إظهار اختيارات سياق التأليف'}
                 </Button>
 
                 <div
@@ -514,6 +537,7 @@ export function TeacherWorkspacePage() {
                     {status === 'authenticated'
                         && user ? (
                         <TeacherContextSelector
+                            navigationKey={location.key}
                             assignmentId={assignmentId ?? null}
                             authenticatedUserId={user.id}
                             curriculumId={curriculumId ?? null}
@@ -597,6 +621,7 @@ export function TeacherWorkspacePage() {
                     <nav
                         aria-label="أقسام مساحة المعلم"
                         className="teacher-workspace-sections"
+                        onFocus={revealFocusedSection}
                     >
                         {workspaceSections.map((section) => (
                             <button

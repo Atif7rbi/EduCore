@@ -640,6 +640,28 @@ describe('H6-S7 Teacher Workspace cross-section integration acceptance', () => {
         ).toHaveLength(0);
     });
 
+    it('keeps a singleton prefill local until the teacher explicitly opens its context', async () => {
+        await renderProduction('/portal/teacher/workspace');
+        await expectWorkspace();
+        await screen.findByRole('option', { name: 'المادة A' });
+        fireEvent.change(screen.getByLabelText('تعيين المادة'), { target: { value: 'assignment-a' } });
+        await screen.findByRole('option', { name: 'المنهج A' });
+        fireEvent.change(screen.getByLabelText('المنهج'), { target: { value: 'curriculum-a' } });
+
+        const open = await screen.findByRole('button', { name: 'فتح سياق التأليف' });
+        expect(screen.getByLabelText('إصدار المنهج')).toHaveValue('version-a');
+        expect(exactLocation()).toBe('/portal/teacher/workspace');
+        expect(screen.queryByRole('navigation', { name: 'أقسام مساحة المعلم' })).not.toBeInTheDocument();
+        expect(requestLog.filter(({ url }) => url.endsWith('/versions'))).toHaveLength(1);
+        expect(requestLog.some(({ url }) => url.includes('/versions/version-a/'))).toBe(false);
+        expect(requestLog.every(({ method }) => method === 'GET')).toBe(true);
+
+        fireEvent.click(open);
+        expect(await screen.findByText('موضوع أ-A')).toBeInTheDocument();
+        expect(exactLocation()).toBe(`${contextA}?section=topics`);
+        expect(open).not.toBeInTheDocument();
+    });
+
     it('resolves selector navigation immediately and keeps context isolated through history and dirty guards', async () => {
         const confirmation = vi.spyOn(window, 'confirm')
             .mockReturnValueOnce(false)
@@ -665,7 +687,7 @@ describe('H6-S7 Teacher Workspace cross-section integration acceptance', () => {
         expect(curriculumSelect).toBeDisabled();
         expect(versionSelect).toBeDisabled();
         expect(screen.getByText('اختر تعيين المادة أولًا.'))
-            .toHaveAttribute('aria-live', 'polite');
+            .not.toHaveAttribute('aria-live');
         expect(screen.getByRole('heading', {
             name: 'اختر سياق التأليف',
         })).toBeInTheDocument();

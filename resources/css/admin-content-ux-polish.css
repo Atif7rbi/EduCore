@@ -662,7 +662,19 @@
     background: #fff;
 }
 
+.admin-lessons-table-wrap:focus-visible {
+    outline-offset: -3px;
+}
+
+.admin-lessons-scroll-hint {
+    margin: 0;
+    padding-inline: 0.72rem;
+    color: var(--color-neutral-700);
+    font-size: 0.75rem;
+}
+
 .admin-lessons-order-label {
+    text-align: start;
     padding: 0.48rem 0.72rem;
     border-bottom: 1px solid #e7edf3;
     background: #f6f9fc;
@@ -1081,8 +1093,8 @@
     }
 
     .admin-lessons-table-wrap {
-        margin-inline: -0.55rem;
-        padding-inline: 0.55rem;
+        margin-inline: 0;
+        padding-inline: 0;
     }
 
     .admin-lessons-table {

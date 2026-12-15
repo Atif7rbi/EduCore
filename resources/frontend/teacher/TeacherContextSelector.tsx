@@ -1,5 +1,7 @@
 import {
     useEffect,
+    useId,
+    useLayoutEffect,
     useRef,
     useState,
 } from 'react';
@@ -9,6 +11,7 @@ import {
 } from '@tanstack/react-query';
 
 import {
+    Button,
     Feedback,
 } from '../ui';
 
@@ -40,12 +43,39 @@ interface TeacherContextSelectorProps {
     assignmentId: string | null;
     curriculumId: string | null;
     curriculumVersionId: string | null;
+    navigationKey?: string;
     onContextResolved: (
         context: TeacherContext,
     ) => void;
     onContextCleared?: () => void;
     onContextUnavailable: () => void;
     onBeforeContextChange?: () => boolean;
+}
+
+interface VersionPrefillIntent {
+    boundary: string;
+    assignmentId: string;
+    curriculumId: string;
+    versionId?: string | null;
+}
+
+function isVersionList(value: unknown): value is TeacherCurriculumVersion[] {
+    return Array.isArray(value) && value.every((version) =>
+        version
+        && typeof version.id === 'string' && version.id.trim() !== ''
+        && typeof version.curriculum_id === 'string' && version.curriculum_id.trim() !== ''
+        && Number.isInteger(version.version_number) && version.version_number > 0
+        && typeof version.label === 'string'
+        && ['draft', 'published', 'retired'].includes(version.status));
+}
+
+function eligibleVersionId(versions: TeacherCurriculumVersion[], curriculumId: string): string | null {
+    const [version] = versions;
+    return versions.length === 1
+        && version.curriculum_id === curriculumId
+        && (version.status === 'draft' || version.status === 'published')
+        ? version.id
+        : null;
 }
 
 function isUnavailable(error: unknown): boolean {
@@ -74,12 +104,15 @@ export function TeacherContextSelector({
     authenticatedUserId,
     curriculumId,
     curriculumVersionId,
+    navigationKey,
     onContextResolved,
     onContextCleared,
     onContextUnavailable,
     onBeforeContextChange,
 }: TeacherContextSelectorProps) {
     const queryClient = useQueryClient();
+    const versionSelectId = useId();
+    const prefillIntent = useRef<VersionPrefillIntent | null>(null);
     const routeContext = {
         assignmentId,
         curriculumId,
@@ -90,6 +123,7 @@ export function TeacherContextSelector({
         curriculumId ?? '',
         curriculumVersionId ?? '',
     ].join(':');
+    const prefillBoundary = JSON.stringify([authenticatedUserId, navigationKey, routeKey]);
     const previousRouteKey = useRef(routeKey);
     const lastResolvedContext = useRef<string | null>(
         null,
@@ -102,6 +136,10 @@ export function TeacherContextSelector({
     const currentSelection = routeUpdatePending
         ? routeContext
         : selection;
+
+    useLayoutEffect(() => () => {
+        prefillIntent.current = null;
+    }, [prefillBoundary]);
 
     useEffect(() => {
         if (previousRouteKey.current === routeKey) {
@@ -165,21 +203,45 @@ export function TeacherContextSelector({
                 === activeAssignment?.id,
         ) ?? null;
 
+    const versionsKey = teacherCurriculumVersionsKey(
+        authenticatedUserId,
+        currentSelection.assignmentId ?? '',
+        currentSelection.curriculumId ?? '',
+    );
     const versionsQuery = useQuery({
-        queryKey:
-            teacherCurriculumVersionsKey(
-                authenticatedUserId,
-                currentSelection.assignmentId ?? '',
-                currentSelection.curriculumId ?? '',
-            ),
+        queryKey: versionsKey,
         queryFn: ({
             signal,
-        }) =>
-            fetchTeacherCurriculumVersions(
-                currentSelection.assignmentId!,
-                currentSelection.curriculumId!,
-                signal,
-            ),
+        }) => {
+            const assignment = currentSelection.assignmentId!;
+            const curriculum = currentSelection.curriculumId!;
+            // The request must begin under this exact selection intent. A cached
+            // response or a request that began before A → B → A cannot qualify.
+            const intent = prefillIntent.current;
+            const ownedIntent = intent?.boundary === prefillBoundary
+                && intent.assignmentId === assignment && intent.curriculumId === curriculum
+                ? intent
+                : null;
+            function recordVersion(versionId: string | null) {
+                if (!ownedIntent || signal.aborted || prefillIntent.current !== ownedIntent) {
+                    return;
+                }
+                ownedIntent.versionId = ownedIntent.versionId === undefined || ownedIntent.versionId === versionId
+                    ? versionId
+                    : null;
+            }
+            return fetchTeacherCurriculumVersions(assignment, curriculum, signal).then((versions) => {
+                if (!isVersionList(versions)) {
+                    recordVersion(null);
+                    throw new Error('Invalid curriculum versions response');
+                }
+                recordVersion(eligibleVersionId(versions, curriculum));
+                return versions;
+            }, (error: unknown) => {
+                recordVersion(null);
+                throw error;
+            });
+        },
         enabled:
             currentSelection.assignmentId !== null
             && currentSelection.curriculumId !== null
@@ -219,6 +281,17 @@ export function TeacherContextSelector({
         && versionsQuery.isSuccess
         && currentSelection.curriculumVersionId !== null
         && selectedVersion === null;
+
+    const intent = prefillIntent.current;
+    const prefilledVersionId = !routeUpdatePending && !queryUnavailable
+        && assignmentsQuery.isSuccess && curriculaQuery.isSuccess && versionsQuery.isSuccess
+        && !versionsQuery.isFetching && currentSelection.curriculumVersionId === null
+        && intent?.boundary === prefillBoundary
+        && intent.assignmentId === activeAssignment?.id
+        && intent.curriculumId === selectedCurriculum?.id
+        && intent.versionId && intent.versionId === eligibleVersionId(versionsQuery.data, intent.curriculumId)
+        ? intent.versionId
+        : null;
 
     useEffect(() => {
         if (hasScopedRoute && queryUnavailable) {
@@ -316,6 +389,7 @@ export function TeacherContextSelector({
             return;
         }
 
+        prefillIntent.current = null;
         cancelDependentQueries();
         lastResolvedContext.current = null;
         onContextCleared?.();
@@ -329,7 +403,7 @@ export function TeacherContextSelector({
     function selectCurriculum(
         nextCurriculumId: string | null,
     ) {
-        if (onBeforeContextChange?.() === false) {
+        if (nextCurriculumId === currentSelection.curriculumId || onBeforeContextChange?.() === false) {
             return;
         }
 
@@ -344,6 +418,12 @@ export function TeacherContextSelector({
             });
         }
 
+        prefillIntent.current = activeAssignment && nextCurriculumId !== null
+            && curriculaQuery.isSuccess && curriculaQuery.data.some((curriculum) =>
+                curriculum.id === nextCurriculumId
+                && curriculum.teacher_subject_assignment_id === activeAssignment.id)
+            ? { boundary: prefillBoundary, assignmentId: activeAssignment.id, curriculumId: nextCurriculumId }
+            : null;
         lastResolvedContext.current = null;
         onContextCleared?.();
         setSelection((current) => ({
@@ -360,12 +440,39 @@ export function TeacherContextSelector({
             return;
         }
 
+        prefillIntent.current = null;
         lastResolvedContext.current = null;
         onContextCleared?.();
         setSelection((current) => ({
             ...current,
             curriculumVersionId: nextVersionId,
         }));
+    }
+
+    function openPrefilledContext() {
+        if (!prefilledVersionId || !intent || prefillIntent.current !== intent) {
+            return;
+        }
+
+        const current = queryClient.getQueryState<TeacherCurriculumVersion[]>(versionsKey);
+        const assignments = queryClient.getQueryState<TeacherSubjectAssignment[]>(
+            teacherAssignmentsKey(authenticatedUserId),
+        );
+        const curricula = queryClient.getQueryState<TeacherCurriculum[]>(
+            teacherCurriculaKey(authenticatedUserId, intent.assignmentId),
+        );
+        if (assignments?.status === 'success'
+            && assignments.data?.some((assignment) => assignment.id === intent.assignmentId
+                && assignment.status === 'active' && assignment.subject.status === 'active')
+            && curricula?.status === 'success'
+            && curricula.data?.some((curriculum) => curriculum.id === intent.curriculumId
+                && curriculum.teacher_subject_assignment_id === intent.assignmentId)
+            && current?.status === 'success' && current.fetchStatus === 'idle'
+            && current.data
+            && intent.versionId === prefilledVersionId
+            && eligibleVersionId(current.data, intent.curriculumId) === prefilledVersionId) {
+            selectVersion(prefilledVersionId);
+        }
     }
 
     if (assignmentsQuery.isPending) {
@@ -405,6 +512,31 @@ export function TeacherContextSelector({
         );
     }
 
+    const scopedContextInvalid = hasScopedRoute
+        && (queryUnavailable || invalidAssignment || invalidCurriculum || invalidVersion);
+    const assignmentHint = !scopedContextInvalid && currentSelection.assignmentId === null
+        ? 'اختر تعيين المادة أولًا.'
+        : undefined;
+    const curriculumEmpty = activeAssignment !== null
+        && curriculaQuery.isSuccess && curriculaQuery.data.length === 0;
+    const versionsEmpty = selectedCurriculum !== null
+        && versionsQuery.isSuccess && versionsQuery.data.length === 0;
+    const curriculumHint = !scopedContextInvalid && activeAssignment !== null
+        ? curriculaQuery.isPending
+            ? 'جار تحميل المناهج…'
+            : curriculaQuery.isSuccess && !curriculumEmpty && currentSelection.curriculumId === null
+                ? 'يحدد المنهج الإصدارات المتاحة.'
+                : undefined
+        : undefined;
+    const versionHint = !scopedContextInvalid && selectedCurriculum !== null
+        ? versionsQuery.isPending
+            ? 'جار تحميل إصدارات المنهج…'
+            : versionsQuery.isSuccess && !versionsEmpty && currentSelection.curriculumVersionId === null
+                && !prefilledVersionId
+                ? 'يحدد إصدار المنهج أدوات التأليف المتاحة.'
+                : undefined
+        : undefined;
+
     return (
         <fieldset
             className="teacher-context-selector"
@@ -420,7 +552,7 @@ export function TeacherContextSelector({
                 </span>
                 <select
                     aria-label="تعيين المادة"
-                    aria-describedby="teacher-assignment-hint"
+                    aria-describedby={assignmentHint ? 'teacher-assignment-hint' : undefined}
                     dir="rtl"
                     value={
                         currentSelection.assignmentId ?? ''
@@ -432,7 +564,7 @@ export function TeacherContextSelector({
                     }}
                 >
                     <option dir="auto" value="">
-                        اختر تعيين المادة
+                        اختر المادة
                     </option>
                     {activeAssignments.map(
                         (
@@ -468,7 +600,7 @@ export function TeacherContextSelector({
                     className="teacher-context-selector__hint"
                     id="teacher-assignment-hint"
                 >
-                    اختر المادة التي تملك تعيينًا نشطًا لها.
+                    {assignmentHint}
                 </small>
             </label>
 
@@ -478,7 +610,9 @@ export function TeacherContextSelector({
                 </span>
                 <select
                     aria-label="المنهج"
-                    aria-describedby="teacher-curriculum-hint"
+                    aria-describedby={curriculaQuery.isError || curriculumEmpty
+                        ? 'teacher-curriculum-feedback'
+                        : curriculumHint ? 'teacher-curriculum-hint' : undefined}
                     dir="rtl"
                     value={
                         currentSelection.curriculumId ?? ''
@@ -517,28 +651,24 @@ export function TeacherContextSelector({
                     className="teacher-context-selector__hint"
                     id="teacher-curriculum-hint"
                 >
-                    {activeAssignment === null
-                        ? 'اختر تعيين المادة أولًا.'
-                        : curriculaQuery.isPending
-                            ? 'جار تحميل المناهج…'
-                            : curriculaQuery.isError
-                                ? 'راجع رسالة تحميل المناهج أدناه.'
-                                : curriculaQuery.data?.length === 0
-                                    ? 'راجع حالة المناهج المتاحة أدناه.'
-                                    : 'اختر المنهج المرتبط بالتعيين.'}
+                    {curriculumHint}
                 </small>
             </label>
 
-            <label className="teacher-context-selector__field">
-                <span className="teacher-context-selector__label">
+            <div className="teacher-context-selector__field">
+                <label className="teacher-context-selector__label" htmlFor={versionSelectId}>
                     إصدار المنهج
-                </span>
+                </label>
                 <select
+                    id={versionSelectId}
                     aria-label="إصدار المنهج"
-                    aria-describedby="teacher-version-hint"
+                    aria-describedby={versionsQuery.isError || versionsEmpty
+                        ? 'teacher-version-feedback'
+                        : versionHint ? 'teacher-version-hint' : undefined}
                     dir="rtl"
                     value={
                         currentSelection.curriculumVersionId
+                        ?? prefilledVersionId
                         ?? ''
                     }
                     disabled={
@@ -573,42 +703,35 @@ export function TeacherContextSelector({
                     className="teacher-context-selector__hint"
                     id="teacher-version-hint"
                 >
-                    {selectedCurriculum === null
-                        ? 'اختر المنهج أولًا.'
-                        : versionsQuery.isPending
-                            ? 'جار تحميل إصدارات المنهج…'
-                            : versionsQuery.isError
-                                ? 'راجع رسالة تحميل الإصدارات أدناه.'
-                                : versionsQuery.data?.length === 0
-                                    ? 'راجع حالة الإصدارات المتاحة أدناه.'
-                                    : 'اختر الإصدار الذي تريد تأليفه أو مراجعته.'}
+                    {versionHint}
                 </small>
-            </label>
+                {prefilledVersionId ? (
+                    <Button type="button" variant="secondary" onClick={openPrefilledContext}>
+                        فتح سياق التأليف
+                    </Button>
+                ) : null}
+            </div>
 
-            {activeAssignment
-                && curriculaQuery.isSuccess
-                && curriculaQuery.data.length === 0 ? (
-                <Feedback>
+            {curriculumEmpty ? (
+                <Feedback id="teacher-curriculum-feedback">
                     لا توجد مناهج متاحة لهذا التعيين.
                 </Feedback>
             ) : null}
 
-            {selectedCurriculum
-                && versionsQuery.isSuccess
-                && versionsQuery.data.length === 0 ? (
-                <Feedback>
+            {versionsEmpty ? (
+                <Feedback id="teacher-version-feedback">
                     لا توجد إصدارات متاحة لهذا المنهج.
                 </Feedback>
             ) : null}
 
             {curriculaQuery.isError ? (
-                <Feedback tone="danger">
+                <Feedback id="teacher-curriculum-feedback" tone="danger">
                     تعذر تحميل المناهج.
                 </Feedback>
             ) : null}
 
             {versionsQuery.isError ? (
-                <Feedback tone="danger">
+                <Feedback id="teacher-version-feedback" tone="danger">
                     تعذر تحميل إصدارات المنهج.
                 </Feedback>
             ) : null}
