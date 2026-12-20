@@ -14,6 +14,7 @@ import {
 import {
     EduCoreApiError,
 } from '../api/errors';
+import { LessonArticle } from '../lesson/LessonArticle';
 import {
     Button,
     Feedback,
@@ -25,15 +26,6 @@ interface LessonPracticeActivity {
     name: string;
     description: string | null;
     status: 'active';
-}
-
-interface ContentBlock {
-    type?: unknown;
-    value?: unknown;
-}
-
-interface LessonContentPayload {
-    blocks?: unknown;
 }
 
 interface PublishedRevision {
@@ -125,53 +117,6 @@ async function completeLessonProgress(
             `/api/lessons/${lessonId}/complete`,
         data: {},
     });
-}
-
-function extractTextBlocks(
-    payload: unknown,
-): string[] {
-    if (
-        payload === null
-        || typeof payload !== 'object'
-        || Array.isArray(payload)
-    ) {
-        return [];
-    }
-
-    const candidate =
-        payload as LessonContentPayload;
-
-    if (!Array.isArray(candidate.blocks)) {
-        return [];
-    }
-
-    return candidate.blocks
-        .map((block): string | null => {
-            if (
-                block === null
-                || typeof block !== 'object'
-                || Array.isArray(block)
-            ) {
-                return null;
-            }
-
-            const candidateBlock =
-                block as ContentBlock;
-
-            if (
-                candidateBlock.type === 'text'
-                && typeof candidateBlock.value
-                    === 'string'
-            ) {
-                return candidateBlock.value;
-            }
-
-            return null;
-        })
-        .filter(
-            (value): value is string =>
-                value !== null,
-        );
 }
 
 function ProgressFailure({
@@ -344,12 +289,6 @@ export function LessonPage() {
 
     const lesson = lessonQuery.data;
 
-    const textBlocks =
-        extractTextBlocks(
-            lesson.published_revision
-                .content_payload,
-        );
-
     const progress =
         progressQuery.data ?? null;
 
@@ -490,21 +429,10 @@ export function LessonPage() {
                 className="learner-lesson__content"
                 elevated
             >
-                <article className="learner-lesson__article">
-                    {textBlocks.length > 0 ? (
-                        textBlocks.map(
-                            (text, index) => (
-                                <p key={index}>
-                                    {text}
-                                </p>
-                            ),
-                        )
-                    ) : (
-                        <Feedback>
-                            محتوى هذا الدرس يستخدم تنسيقًا لم يتم عرضه بعد في واجهة المتعلم.
-                        </Feedback>
-                    )}
-                </article>
+                <LessonArticle
+                    version={lesson.published_revision.content_schema_version}
+                    payload={lesson.published_revision.content_payload}
+                />
             </Surface>
 
             {lesson.practice_activities.length > 0 ? (

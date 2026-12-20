@@ -41,7 +41,7 @@ jobs:
           POSTGRES_USER: sewaellf_educore_Admin
           POSTGRES_PASSWORD: educore_ci_only
         ports:
-          - 5432:5432
+          - "127.0.0.1:5432:5432"
         options: >-
           --health-cmd "pg_isready -U sewaellf_educore_Admin -d sewaellf_educore_test"
           --health-interval 10s
@@ -86,8 +86,42 @@ jobs:
         run: php artisan config:clear --ansi
 
       - name: Verify disposable PostgreSQL identity and UTC session
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+          POSTGRES_SERVICE_PORT: ${{ job.services.postgres.ports[5432] }}
+        shell: bash
         run: |
-          php artisan tinker --execute="\$identity = DB::selectOne('SELECT current_database() AS database_name, current_user AS database_user'); \$timezone = DB::scalar('SHOW TIME ZONE'); if (\$identity === null || \$identity->database_name !== 'sewaellf_educore_test' || \$identity->database_user !== 'sewaellf_educore_Admin' || \$timezone !== 'UTC') { throw new RuntimeException('CI PostgreSQL identity or UTC session contract failed.'); } echo 'CI PostgreSQL identity and UTC session verified.'.PHP_EOL;"
+          set -euo pipefail
+          fixture_error() { printf '::error::Backend PostgreSQL fixture: %s\n' "$1" >&2; exit 1; }
+
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] \
+            || fixture_error "expected a GitHub-hosted runner"
+          [[ "${POSTGRES_SERVICE_ID:-}" =~ ^[a-f0-9]{64}$ ]] || fixture_error "invalid job service ID"
+          [[ "${POSTGRES_SERVICE_PORT:-}" == 5432 && "$(docker port "$POSTGRES_SERVICE_ID" 5432/tcp)" == 127.0.0.1:5432 ]] \
+            || fixture_error "expected only the job-owned loopback binding"
+          bind_mounts="$(docker inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}bind{{end}}{{end}}' "$POSTGRES_SERVICE_ID")" \
+            || fixture_error "could not inspect service storage"
+          [[ -z "$bind_mounts" ]] || fixture_error "unexpected bind-mounted service storage"
+          service_address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}' "$POSTGRES_SERVICE_ID")" \
+            || fixture_error "could not inspect service networking"
+          [[ "$service_address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fixture_error "expected one service IPv4 address"
+          system_id="$(docker exec "$POSTGRES_SERVICE_ID" psql -X -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5432 \
+            -U sewaellf_educore_Admin -d sewaellf_educore_test -Atc 'SELECT system_identifier::text FROM pg_catalog.pg_control_system()')"
+          [[ "$system_id" =~ ^[1-9][0-9]{17,19}$ ]] || fixture_error "could not identify the job service cluster"
+
+          export EDUCORE_CAS_CI_SYSTEM_ID="$system_id" EDUCORE_CAS_CI_ADDRESS="$service_address" EDUCORE_CAS_CI_PORT="$POSTGRES_SERVICE_PORT"
+          php -r '
+            require "vendor/autoload.php";
+            $app = require "bootstrap/app.php";
+            $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            \Tests\Support\CasPostgresFixture::assertSafe();
+            if (\Illuminate\Support\Facades\DB::connection()->scalar("SHOW TIME ZONE", [], false) !== "UTC") {
+              throw new RuntimeException("CI PostgreSQL UTC session contract failed.");
+            }
+            echo "CI PostgreSQL service, TCP identity and UTC session verified.".PHP_EOL;
+          '
+          printf 'EDUCORE_CAS_CI_SYSTEM_ID=%s\nEDUCORE_CAS_CI_ADDRESS=%s\nEDUCORE_CAS_CI_PORT=%s\n' \
+            "$system_id" "$service_address" "$POSTGRES_SERVICE_PORT" >> "$GITHUB_ENV"
 
       - name: Run complete migration set
         run: php artisan migrate --force --no-interaction

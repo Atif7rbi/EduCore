@@ -65,7 +65,7 @@ class TeacherLessonAssessmentAuthoringController extends Controller
         $version = $this->version($r, $a, $c, $v);
         $this->readLesson($lesson, $version);
 
-        return ApiResponse::success(LessonRevision::query()->where('lesson_id', $lesson)->where('curriculum_version_id', $v)->orderBy('revision_number')->orderBy('id')->get()->map(fn (LessonRevision $x) => $this->lessonRevision($x))->values());
+        return ApiResponse::success(LessonRevision::query()->where('lesson_id', $lesson)->where('curriculum_version_id', $v)->orderBy('revision_number')->orderBy('id')->get()->map(fn (LessonRevision $x) => $this->lessonRevisionWithState($x))->values());
     }
 
     public function storeLessonRevision(Request $r, string $a, string $c, string $v, string $lesson): JsonResponse
@@ -78,8 +78,9 @@ class TeacherLessonAssessmentAuthoringController extends Controller
     public function updateLessonRevision(Request $r, string $a, string $c, string $v, string $lesson, string $revision): JsonResponse
     {
         $x = $this->lessonRevisionInput($r);
+        $state = $r->validate(['expected_revision_state' => ['sometimes', 'required', 'string', 'regex:/\Alr1:[0-9a-f]{64}\z/']]);
 
-        return $this->mutate(fn () => $this->authoring->updateLessonRevision($this->teacher($r)->id, $a, $c, $v, $lesson, $revision, $x['revision_number'], $x['primary_topic_id'], $x['content_payload'], $x['content_schema_version']), fn (LessonRevision $z) => $this->lessonRevision($z));
+        return $this->mutate(fn () => $this->authoring->updateLessonRevision($this->teacher($r)->id, $a, $c, $v, $lesson, $revision, $x['revision_number'], $x['primary_topic_id'], $x['content_payload'], $x['content_schema_version'], $state['expected_revision_state'] ?? null), fn (LessonRevision $z) => $this->lessonRevisionWithState($z));
     }
 
     public function lessonRevisionSkills(Request $r, string $a, string $c, string $v, string $lesson, string $revision): JsonResponse
@@ -282,6 +283,14 @@ class TeacherLessonAssessmentAuthoringController extends Controller
     private function lessonRevision(LessonRevision $x): array
     {
         return ['id' => $x->id, 'lesson_id' => $x->lesson_id, 'curriculum_version_id' => $x->curriculum_version_id, 'revision_number' => $x->revision_number, 'primary_topic_id' => $x->primary_topic_id, 'content_payload' => $x->content_payload, 'content_schema_version' => $x->content_schema_version, 'released_at' => $x->released_at?->toISOString()];
+    }
+
+    private function lessonRevisionWithState(LessonRevision $revision): array
+    {
+        return $this->lessonRevision($revision) + [
+            'revision_state' => $revision->revisionState(),
+            'content_payload_shape_preserved' => $revision->contentPayloadShapePreserved(),
+        ];
     }
 
     private function lessonSkill(LessonRevisionSkill $x): array

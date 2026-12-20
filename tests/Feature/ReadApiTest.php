@@ -230,6 +230,41 @@ class ReadApiTest extends TestCase
         );
     }
 
+    public function test_reading_published_lesson_never_exposes_unreleased_sibling_or_records_progress(): void
+    {
+        $this->authenticateLearner();
+        $versionId = $this->createCurriculumVersion();
+        $topicId = $this->createTopic($versionId, 'Lesson Topic', 0);
+        $lessonId = $this->createPublishedLesson($versionId, $topicId, 'Published Lesson', 0);
+        $publishedId = DB::table('lessons')->where('id', $lessonId)->value('published_revision_id');
+        $draftId = (string) Str::uuid();
+        DB::table('lesson_revisions')->insert([
+            'id' => $draftId,
+            'lesson_id' => $lessonId,
+            'curriculum_version_id' => $versionId,
+            'revision_number' => 2,
+            'primary_topic_id' => $topicId,
+            'content_payload' => json_encode([
+                'blocks' => [['type' => 'text', 'value' => 'Unreleased sibling text']],
+            ], JSON_THROW_ON_ERROR),
+            'content_schema_version' => 1,
+            'released_at' => null,
+            'created_at' => now(),
+        ]);
+        $this->markCurriculumPublishedForFixture($versionId);
+
+        $this->getJson("/api/lessons/{$lessonId}")
+            ->assertOk()
+            ->assertJsonPath('data.published_revision.id', $publishedId)
+            ->assertJsonPath('data.published_revision.content_payload.blocks.0.value', 'Learner lesson content')
+            ->assertDontSee($draftId)
+            ->assertDontSee('Unreleased sibling text');
+        $this->getJson("/api/lessons/{$lessonId}/progress")
+            ->assertOk()
+            ->assertJsonPath('data', null);
+        $this->assertDatabaseCount('lesson_progresses', 0);
+    }
+
     public function test_draft_lesson_and_lesson_in_unpublished_curriculum_are_not_visible(): void
     {
         $this->authenticateLearner();
