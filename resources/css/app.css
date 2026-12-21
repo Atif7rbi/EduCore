@@ -106,11 +106,7 @@ a:hover {
 }
 
 :focus-visible {
-    outline: 3px solid color-mix(
-        in srgb,
-        var(--focus-ring) 35%,
-        transparent
-    );
+    outline: 3px solid var(--color-brand-700);
     outline-offset: 2px;
 }
 
@@ -556,8 +552,8 @@ a:hover {
 }
 
 .teacher-workspace-sections__item:focus-visible {
-    outline: 3px solid var(--focus-ring);
-    outline-offset: 2px;
+    outline: 3px solid var(--color-brand-700);
+    outline-offset: -4px;
 }
 
 .teacher-workspace-sections__item--active {

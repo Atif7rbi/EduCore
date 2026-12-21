@@ -390,6 +390,28 @@ describe('TeacherWorkspacePage', () => {
         vi.restoreAllMocks();
     });
 
+    it('changes only the disclosure state and label when showing or hiding context fields', () => {
+        const location = `${scopedPath}?section=lessons`;
+        renderWorkspace(location);
+        const toggle = screen.getByRole('button', {
+            name: 'إظهار اختيارات سياق التأليف',
+        });
+        const fields = document.getElementById('teacher-workspace-context-fields');
+        expect(toggle).toHaveAttribute('aria-controls', fields?.id);
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAccessibleName('إخفاء اختيارات سياق التأليف');
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(fields).toHaveAttribute('data-expanded', 'true');
+        expectLocation(location);
+
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAccessibleName('إظهار اختيارات سياق التأليف');
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expectLocation(location);
+    });
+
     it('renders context selection without protected sections before authority resolves', () => {
         renderWorkspace(`${scopedPath}?section=topics`);
 

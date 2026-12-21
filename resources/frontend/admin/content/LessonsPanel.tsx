@@ -1,6 +1,9 @@
 import {
     FormEvent,
+    useId,
+    useLayoutEffect,
     useMemo,
+    useRef,
     useState,
 } from 'react';
 import {
@@ -154,6 +157,35 @@ export function LessonsPanel({ version }: LessonsPanelProps) {
         });
     }, [sortedLessons, searchTerm, statusFilter]);
 
+    const searchInput = useRef<HTMLInputElement>(null);
+    const tableWrapper = useRef<HTMLDivElement>(null);
+    const lessonTable = useRef<HTMLTableElement>(null);
+    const scrollHintId = useId();
+    const [hasTableOverflow, setHasTableOverflow] = useState(false);
+    const showLessonTable = lessonsQuery.isSuccess && filteredLessons.length > 0;
+
+    useLayoutEffect(() => {
+        const wrapper = tableWrapper.current;
+        const table = lessonTable.current;
+        if (!wrapper || !table) {
+            setHasTableOverflow(false);
+            return;
+        }
+
+        const measure = () => setHasTableOverflow(wrapper.scrollWidth > wrapper.clientWidth);
+        measure();
+
+        if (typeof ResizeObserver === 'undefined') {
+            window.addEventListener('resize', measure);
+            return () => window.removeEventListener('resize', measure);
+        }
+
+        const observer = new ResizeObserver(measure);
+        observer.observe(wrapper);
+        observer.observe(table);
+        return () => observer.disconnect();
+    }, [showLessonTable]);
+
     async function invalidate() {
         await queryClient.invalidateQueries({
             queryKey: adminLessonsKey(version.id),
@@ -237,6 +269,12 @@ export function LessonsPanel({ version }: LessonsPanelProps) {
         });
     }
 
+    function resetFilters() {
+        setSearchTerm('');
+        setStatusFilter('all');
+        searchInput.current?.focus();
+    }
+
     function openLesson(lessonId: string) {
         setShowCreate(false);
         setEditingLesson(null);
@@ -287,6 +325,7 @@ export function LessonsPanel({ version }: LessonsPanelProps) {
                     <label className="admin-lessons-search">
                         <span className="sr-only">البحث في الدروس</span>
                         <input
+                            ref={searchInput}
                             aria-label="البحث في الدروس"
                             type="search"
                             placeholder="البحث في الدروس…"
@@ -342,57 +381,74 @@ export function LessonsPanel({ version }: LessonsPanelProps) {
                     </div>
                 ) : filteredLessons.length === 0 ? (
                     <div className="admin-lessons-empty">
-                        لا توجد نتائج مطابقة للبحث أو التصفية.
+                        <span>لا توجد نتائج مطابقة للبحث أو التصفية.</span>
+                        <Button type="button" variant="secondary" onClick={resetFilters}>
+                            مسح البحث والتصفية
+                        </Button>
                     </div>
                 ) : (
-                    <div className="admin-lessons-table-wrap">
-                        <div className="admin-lessons-order-label">ترتيب الدروس</div>
-                        <table className="admin-lessons-table">
-                            <thead>
-                                <tr>
-                                    <th scope="col">#</th>
-                                    <th scope="col">عنوان الدرس</th>
-                                    <th scope="col">الحالة</th>
-                                    <th scope="col">آخر تحديث</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {filteredLessons.map((lesson, index) => (
-                                    <tr
-                                        key={lesson.id}
-                                        className={
-                                            authoringLessonId === lesson.id
-                                                ? 'admin-lessons-table__row admin-lessons-table__row--selected'
-                                                : 'admin-lessons-table__row'
-                                        }
-                                    >
-                                        <td>{index + 1}</td>
-                                        <td>
-                                            <button
-                                                type="button"
-                                                className="admin-lesson-title-button"
-                                                aria-label={`فتح الدرس ${lesson.title}`}
-                                                onClick={() => openLesson(lesson.id)}
-                                            >
-                                                <strong>{lesson.title}</strong>
-                                                {lesson.description ? (
-                                                    <span>{lesson.description}</span>
-                                                ) : null}
-                                            </button>
-                                        </td>
-                                        <td>
-                                            <span
-                                                className={`admin-lesson-status admin-lesson-status--${lesson.status}`}
-                                            >
-                                                {lessonStatusLabel(lesson.status)}
-                                            </span>
-                                        </td>
-                                        <td>{formatDate(lesson.updated_at)}</td>
+                    <>
+                        {hasTableOverflow && (
+                            <p className="admin-lessons-scroll-hint" id={scrollHintId}>
+                                مرّر الجدول أفقيًا لعرض بقية الأعمدة.
+                            </p>
+                        )}
+                        <div
+                            className="admin-lessons-table-wrap"
+                            ref={tableWrapper}
+                            tabIndex={hasTableOverflow ? 0 : -1}
+                            role={hasTableOverflow ? 'region' : undefined}
+                            aria-label={hasTableOverflow ? 'منطقة تمرير جدول الدروس' : undefined}
+                            aria-describedby={hasTableOverflow ? scrollHintId : undefined}
+                        >
+                            <table className="admin-lessons-table" ref={lessonTable}>
+                                <caption className="admin-lessons-order-label">ترتيب الدروس</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">#</th>
+                                        <th scope="col">عنوان الدرس</th>
+                                        <th scope="col">الحالة</th>
+                                        <th scope="col">آخر تحديث</th>
                                     </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+                                </thead>
+                                <tbody>
+                                    {filteredLessons.map((lesson, index) => (
+                                        <tr
+                                            key={lesson.id}
+                                            className={
+                                                authoringLessonId === lesson.id
+                                                    ? 'admin-lessons-table__row admin-lessons-table__row--selected'
+                                                    : 'admin-lessons-table__row'
+                                            }
+                                        >
+                                            <td>{index + 1}</td>
+                                            <td>
+                                                <button
+                                                    type="button"
+                                                    className="admin-lesson-title-button"
+                                                    aria-label={`فتح الدرس ${lesson.title}`}
+                                                    onClick={() => openLesson(lesson.id)}
+                                                >
+                                                    <strong>{lesson.title}</strong>
+                                                    {lesson.description ? (
+                                                        <span>{lesson.description}</span>
+                                                    ) : null}
+                                                </button>
+                                            </td>
+                                            <td>
+                                                <span
+                                                    className={`admin-lesson-status admin-lesson-status--${lesson.status}`}
+                                                >
+                                                    {lessonStatusLabel(lesson.status)}
+                                                </span>
+                                            </td>
+                                            <td>{formatDate(lesson.updated_at)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </>
                 )}
             </Surface>
 
