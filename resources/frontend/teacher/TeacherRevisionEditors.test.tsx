@@ -116,11 +116,17 @@ describe('Teacher revision editors', () => {
     it('submits the opened state and preserves unsaved text on a stale conflict', async () => {
         const state = `lr1:${'a'.repeat(64)}`;
         const next = `lr1:${'b'.repeat(64)}`;
+        const confirmed = `lr1:${'c'.repeat(64)}`;
         let changed = false;
+        let saved = false;
         const requests: RequestConfig[] = [];
         apiRequestMock.mockImplementation(async (request: RequestConfig) => {
             if (request.method === 'PUT') {
                 requests.push(request);
+                if (changed) {
+                    saved = true;
+                    return { revision_state: confirmed };
+                }
                 changed = true;
                 throw new EduCoreApiError({
                     status: 409, code: 'lesson_revision_stale', message: 'Conflict.', requestId: null,
@@ -133,8 +139,8 @@ describe('Teacher revision editors', () => {
                 return [{
                     id: 'revision-a', lesson_id: 'lesson-a', curriculum_version_id: 'version-a',
                     revision_number: 1, primary_topic_id: 'topic-a', content_schema_version: 1,
-                    content_payload: { body: changed ? 'نص الخادم' : 'النص الأصلي' },
-                    released_at: null, content_payload_shape_preserved: true, revision_state: changed ? next : state,
+                    content_payload: { body: saved ? 'تعديل بعد المراجعة' : changed ? 'نص الخادم' : 'النص الأصلي' },
+                    released_at: null, content_payload_shape_preserved: true, revision_state: saved ? confirmed : changed ? next : state,
                 }];
             }
             return [];
@@ -152,6 +158,53 @@ describe('Teacher revision editors', () => {
         expect(requests[0].data).toMatchObject({
             expected_revision_state: state, content_payload: { body: 'تعديلي' },
         });
+        fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'تعديل' }));
+        const reopened = screen.getByLabelText<HTMLTextAreaElement>('محتوى نسخة الدرس JSON');
+        expect(reopened.value).toContain('نص الخادم');
+        fireEvent.change(reopened, { target: { value: '{"body":"تعديل بعد المراجعة"}' } });
+        fireEvent.click(screen.getByRole('button', { name: 'حفظ التعديل' }));
+        const editAgain = await screen.findByRole('button', { name: 'تعديل' });
+        expect(requests).toHaveLength(2);
+        expect(requests[1].data).toMatchObject({
+            expected_revision_state: next, content_payload: { body: 'تعديل بعد المراجعة' },
+        });
+        fireEvent.click(editAgain);
+        expect(screen.getByLabelText<HTMLTextAreaElement>('محتوى نسخة الدرس JSON').value).toContain('تعديل بعد المراجعة');
+    });
+
+    it('retains unsaved text on mandatory fingerprint validation failure without retrying', async () => {
+        const state = `lr1:${'a'.repeat(64)}`;
+        const requests: RequestConfig[] = [];
+        apiRequestMock.mockImplementation(async (request: RequestConfig) => {
+            if (request.method === 'PUT') {
+                requests.push(request);
+                throw new EduCoreApiError({
+                    status: 422, code: 'validation_failed', message: 'The submitted data is invalid.', requestId: null,
+                });
+            }
+            if (request.url.endsWith('/topics')) {
+                return [{ id: 'topic-a', name: 'موضوع', curriculum_version_id: 'version-a' }];
+            }
+            if (request.url.endsWith('/revisions')) {
+                return [{
+                    id: 'revision-a', lesson_id: 'lesson-a', curriculum_version_id: 'version-a',
+                    revision_number: 1, primary_topic_id: 'topic-a', content_schema_version: 1,
+                    content_payload: { body: 'النص الأصلي' }, released_at: null,
+                    content_payload_shape_preserved: true, revision_state: state,
+                }];
+            }
+            return [];
+        });
+        renderEditor('lesson');
+        fireEvent.click(await screen.findByRole('button', { name: 'تعديل' }));
+        const text = screen.getByLabelText('محتوى نسخة الدرس JSON');
+        fireEvent.change(text, { target: { value: '{"body":"تعديل غير محفوظ"}' } });
+        fireEvent.click(screen.getByRole('button', { name: 'حفظ التعديل' }));
+        expect(await screen.findByText('The submitted data is invalid.')).toBeVisible();
+        expect(text).toHaveValue('{"body":"تعديل غير محفوظ"}');
+        expect(requests).toHaveLength(1);
+        expect(requests[0].data).toMatchObject({ expected_revision_state: state });
     });
 
     it('blocks a projected array when the stored JSON object shape would be lost', async () => {
