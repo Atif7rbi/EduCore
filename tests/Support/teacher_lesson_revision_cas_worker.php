@@ -69,10 +69,11 @@ if ($hold) {
 }
 
 try {
-    $result = $request('PUT', $payload['uri'].'/'.$payload['revision_id'], [
-        ...$payload['fields'],
-        'expected_revision_state' => $state,
-    ]);
+    $fields = $payload['fields'];
+    if (! ($payload['omit_state'] ?? false)) {
+        $fields['expected_revision_state'] = $payload['supplied_state'] ?? $state;
+    }
+    $result = $request('PUT', $payload['uri'].'/'.$payload['revision_id'], $fields);
     if ($hold) {
         if ($result['status'] !== 200) {
             throw new RuntimeException('First CAS worker failed: '.json_encode($result, JSON_THROW_ON_ERROR));

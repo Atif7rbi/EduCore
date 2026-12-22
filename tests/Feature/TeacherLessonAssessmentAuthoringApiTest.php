@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Application\Curriculum\CreateOwnedCurriculum;
 use App\Application\TeacherAssignment\AssignTeacherSubject;
+use App\Application\TeacherAuthoring\ManageTeacherLessonAssessmentAuthoring;
 use App\Models\Curriculum;
 use App\Models\CurriculumVersion;
 use App\Models\Skill;
@@ -14,6 +15,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\Concerns\CreatesHistoricalOwnerlessCurriculumFixtures;
 use Tests\TestCase;
 
@@ -99,7 +101,7 @@ class TeacherLessonAssessmentAuthoringApiTest extends TestCase
 
         foreach (['revision_number' => 2, 'primary_topic_id' => $otherTopic->id, 'content_schema_version' => 2] as $field => $value) {
             $changed = array_replace($fields, [$field => $value]);
-            $next = $this->putJson($uri, $changed)->assertOk()->json('data.revision_state');
+            $next = $this->putJson($uri, $changed + ['expected_revision_state' => $state])->assertOk()->json('data.revision_state');
             $this->assertNotSame($state, $next);
             $this->putJson($uri, $fields + ['expected_revision_state' => $state])
                 ->assertConflict()->assertJsonPath('error.code', 'lesson_revision_stale');
@@ -109,8 +111,12 @@ class TeacherLessonAssessmentAuthoringApiTest extends TestCase
             $fields = $changed;
         }
 
-        foreach ([null, '', 1, 'not-a-state'] as $invalid) {
-            $this->putJson($uri, $fields + ['expected_revision_state' => $invalid])->assertUnprocessable();
+        $before = DB::table('lesson_revisions')->where('id', $id)->first();
+        foreach ([null, '', 1, true, [], ['invalid' => 'state'], 'not-a-state', 'lr2:'.str_repeat('a', 64), 'lr1:'.str_repeat('A', 64), 'lr1:'.str_repeat('a', 63), 'lr1:'.str_repeat('a', 32).' '.str_repeat('a', 31), '   '] as $invalid) {
+            $this->putJson($uri, $fields + ['expected_revision_state' => $invalid])
+                ->assertUnprocessable()->assertJsonPath('error.code', 'validation_failed')
+                ->assertJsonStructure(['error' => ['details' => ['expected_revision_state']]]);
+            $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
         }
         $this->getJson($list)->assertOk()->assertJsonPath('data.0.revision_state', $state);
         $this->actingAs($this->user('teacher'))->getJson($list)->assertNotFound();
@@ -126,12 +132,111 @@ class TeacherLessonAssessmentAuthoringApiTest extends TestCase
             ->assertConflict()->assertJsonPath('error.code', 'lesson_revision_stale');
         $this->assertSame('object', DB::scalar("select jsonb_typeof(content_payload->'blocks') from lesson_revisions where id = ?", [$id]));
 
-        // Omission still permits a previously opened legacy writer to replace a guarded save.
+        // An omitted token must preserve the authoritative numeric-key object too.
+        $before = DB::table('lesson_revisions')->where('id', $id)->first();
+        $this->putJson($uri, $fields)->assertUnprocessable()
+            ->assertJsonPath('error.code', 'validation_failed')
+            ->assertJsonStructure(['error' => ['details' => ['expected_revision_state']]])
+            ->assertJsonMissingPath('data');
+        $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
+
+        // A historical omission-capable client cannot replace a guarded save.
         $current = $this->getJson($list)->assertOk()->json('data.0.revision_state');
-        $this->putJson($uri, $fields + ['expected_revision_state' => $current])->assertOk();
+        $winner = $this->putJson($uri, $fields + ['expected_revision_state' => $current])
+            ->assertOk()->json('data.revision_state');
+        $before = DB::table('lesson_revisions')->where('id', $id)->first();
         $legacy = array_replace($fields, ['content_payload' => ['body' => 'unguarded client']]);
-        $this->putJson($uri, $legacy)->assertOk();
+        $this->putJson($uri, $legacy)->assertUnprocessable()
+            ->assertJsonPath('error.code', 'validation_failed')
+            ->assertJsonPath('error.details.expected_revision_state.0', 'The expected revision state field is required.')
+            ->assertJsonMissingPath('data');
+        $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.revision_state', $winner);
+
+        // A freshly opened, explicitly guarded save remains possible.
+        $fresh = $this->getJson($list)->assertOk()->json('data.0.revision_state');
+        $this->putJson($uri, $legacy + ['expected_revision_state' => $fresh])->assertOk();
         $this->getJson($list)->assertOk()->assertJsonPath('data.0.content_payload.body', 'unguarded client');
+    }
+
+    public function test_mandatory_revision_state_rejects_omission_and_preserves_scope_precedence(): void
+    {
+        [$teacher, $assignment, $curriculum] = $this->fixture();
+        $version = $this->version($curriculum, 'draft');
+        $topic = $this->topic($version);
+        $base = $this->versionUri($assignment, $curriculum, $version);
+        $lesson = $this->actingAs($teacher)->postJson($base.'/lessons', ['title' => 'Mandatory CAS'])->assertCreated()->json('data.id');
+        $list = $base.'/lessons/'.$lesson.'/revisions';
+        $fields = $this->lessonRevisionPayload($topic);
+        $id = $this->postJson($list, $fields)->assertCreated()->json('data.id');
+        $uri = $list.'/'.$id;
+        $state = $this->getJson($list)->assertOk()->json('data.0.revision_state');
+        $before = DB::table('lesson_revisions')->where('id', $id)->first();
+        $changed = array_replace($fields, ['content_payload' => ['blocks' => [
+            ['type' => 'text', 'value' => "أولاً\n🌱"],
+            ['type' => 'text', 'value' => 'ثانياً 𐐷'],
+        ]]]);
+
+        $this->putJson($uri, $changed)->assertUnprocessable()
+            ->assertJsonPath('error.code', 'validation_failed')
+            ->assertJsonPath('error.details.expected_revision_state.0', 'The expected revision state field is required.')
+            ->assertJsonMissingPath('data');
+        $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
+        $invalidTopic = array_replace($changed, ['primary_topic_id' => (string) Str::uuid()]);
+        $this->putJson($uri, $invalidTopic)->assertNotFound();
+        $this->putJson($uri, $invalidTopic + ['expected_revision_state' => $state])->assertNotFound();
+        $unknown = 'lr1:'.str_repeat('0', 64);
+        $this->putJson($uri, $invalidTopic + ['expected_revision_state' => $unknown])
+            ->assertConflict()->assertJsonPath('error.code', 'lesson_revision_stale')->assertJsonMissingPath('data');
+        $this->putJson($uri, ['expected_revision_state' => 'bad'])
+            ->assertUnprocessable()->assertJsonStructure(['error' => ['details' => ['revision_number']]])
+            ->assertJsonMissingPath('error.details.expected_revision_state');
+        $this->putJson($list.'/'.Str::uuid(), $changed)->assertNotFound();
+        $this->putJson($list.'/'.Str::uuid(), $changed + ['expected_revision_state' => null])
+            ->assertUnprocessable()->assertJsonStructure(['error' => ['details' => ['expected_revision_state']]]);
+        $this->actingAs($this->user('teacher'))->putJson($uri, $changed)->assertNotFound();
+        $this->putJson($uri, $changed + ['expected_revision_state' => $state])->assertNotFound();
+        $this->actingAs($this->user('student'))->putJson($uri, $changed)->assertForbidden();
+        $this->actingAs($this->user('admin'))->putJson($uri, $changed)->assertForbidden();
+        $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
+
+        $this->actingAs($teacher);
+        $next = $this->putJson($uri, $changed + ['expected_revision_state' => $state])->assertOk()
+            ->assertJsonPath('data.content_payload', $changed['content_payload'])->json('data.revision_state');
+        $this->assertNotSame($state, $next);
+        $this->putJson($uri, $changed + ['expected_revision_state' => $next])
+            ->assertOk()->assertJsonPath('data.revision_state', $next);
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.content_payload', $changed['content_payload']);
+        $before = DB::table('lesson_revisions')->where('id', $id)->first();
+        DB::table('curriculum_versions')->where('id', $version->id)->update(['status' => 'published']);
+        foreach ([$changed, $changed + ['expected_revision_state' => $state]] as $payload) {
+            $this->putJson($uri, $payload)->assertConflict()->assertJsonPath('error.code', 'curriculum_version_not_draft');
+        }
+        $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
+    }
+
+    public function test_direct_service_null_cannot_update_a_revision(): void
+    {
+        [$teacher, $assignment, $curriculum] = $this->fixture();
+        $version = $this->version($curriculum, 'draft');
+        $topic = $this->topic($version);
+        $base = $this->versionUri($assignment, $curriculum, $version);
+        $lesson = $this->actingAs($teacher)->postJson($base.'/lessons', ['title' => 'Direct CAS'])->assertCreated()->json('data.id');
+        $list = $base.'/lessons/'.$lesson.'/revisions';
+        $id = $this->postJson($list, $this->lessonRevisionPayload($topic))->assertCreated()->json('data.id');
+        $before = DB::table('lesson_revisions')->where('id', $id)->first();
+        $level = DB::transactionLevel();
+        try {
+            app(ManageTeacherLessonAssessmentAuthoring::class)->updateLessonRevision(
+                $teacher->id, $assignment->id, $curriculum->id, $version->id, $lesson, $id, 2,
+                $topic->id, ['body' => 'direct unguarded write'], 1, null,
+            );
+            $this->fail('Explicit null must not authorize a direct service mutation.');
+        } catch (ValidationException $exception) {
+            $this->assertSame(['The expected revision state field is required.'], $exception->errors()['expected_revision_state']);
+        }
+        $this->assertSame($level, DB::transactionLevel());
+        $this->assertEquals($before, DB::table('lesson_revisions')->where('id', $id)->first());
     }
 
     public function test_teacher_authors_assessment_revision_skills_and_lifecycle(): void

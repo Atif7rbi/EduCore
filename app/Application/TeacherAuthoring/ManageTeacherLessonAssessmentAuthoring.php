@@ -15,6 +15,7 @@ use App\Models\SkillVersionPlacement;
 use App\Models\Topic;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Validation\ValidationException;
 
 class ManageTeacherLessonAssessmentAuthoring
 {
@@ -57,7 +58,7 @@ class ManageTeacherLessonAssessmentAuthoring
         });
     }
 
-    public function updateLessonRevision(string $actor, string $assignment, string $curriculum, string $version, string $lesson, string $revision, int $number, string $topic, array $content, int $schema, ?string $expectedState = null): LessonRevision
+    public function updateLessonRevision(string $actor, string $assignment, string $curriculum, string $version, string $lesson, string $revision, int $number, string $topic, array $content, int $schema, ?string $expectedState): LessonRevision
     {
         return $this->transactions->run(function () use ($actor, $assignment, $curriculum, $version, $lesson, $revision, $number, $topic, $content, $schema, $expectedState): LessonRevision {
             $v = $this->lockVersion($actor, $assignment, $curriculum, $version);
@@ -70,6 +71,11 @@ class ManageTeacherLessonAssessmentAuthoring
             }
 
             $t = $this->topic($topic, $v);
+            if ($expectedState === null) {
+                throw ValidationException::withMessages([
+                    'expected_revision_state' => ['The expected revision state field is required.'],
+                ]);
+            }
             $r->update(['revision_number' => $number, 'primary_topic_id' => $t->id, 'content_payload' => $content, 'content_schema_version' => $schema]);
 
             return $r->refresh();
