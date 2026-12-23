@@ -24,6 +24,7 @@ import {
 
 const logoutMock = vi.fn();
 const navigateMock = vi.fn();
+let authenticatedRole: 'admin' | 'teacher' | 'student' = 'admin';
 
 vi.mock('../auth/AuthProvider', () => ({
     useAuth: () => ({
@@ -32,7 +33,7 @@ vi.mock('../auth/AuthProvider', () => ({
             id: 'user-1',
             name: 'أحمد',
             email: 'ahmad@example.com',
-            role: 'admin',
+            role: authenticatedRole,
             status: 'active',
             learner_profile_id: null,
         },
@@ -80,6 +81,7 @@ function renderShell(
 
 describe('ProductShell', () => {
     beforeEach(() => {
+        authenticatedRole = 'admin';
         logoutMock.mockReset();
         navigateMock.mockReset();
         window.localStorage.clear();
@@ -95,6 +97,27 @@ describe('ProductShell', () => {
         expect(
             screen.getByText('مدير النظام'),
         ).toBeInTheDocument();
+    });
+
+    it.each([
+        ['teacher', teacherNavigation, '/portal/teacher/workspace'],
+        ['student', learnerNavigation, '/portal/student'],
+        ['admin', adminNavigation, '/admin'],
+    ] as const)('scopes the presentation to the authenticated %s workspace', (role, navigation, route) => {
+        authenticatedRole = role;
+        renderShell(navigation, route);
+
+        const navigationLandmark = screen.getByRole('navigation');
+        expect(navigationLandmark.closest('.authenticated-shell')).toHaveAttribute('data-workspace-role', role);
+        expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(navigation.map(item => item.to));
+
+        const toggle = screen.getByRole('button', { name: 'طي القائمة الجانبية' });
+        expect(toggle).toHaveAttribute('aria-controls', navigationLandmark.id);
+        toggle.focus();
+        fireEvent.click(toggle);
+        expect(toggle).toHaveFocus();
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.getAllByRole('link')).toHaveLength(navigation.length);
     });
 
     it('renders learner navigation', () => {

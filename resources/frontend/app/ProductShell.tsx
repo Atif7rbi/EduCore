@@ -222,7 +222,7 @@ export function ProductShell({
         user.name.trim().charAt(0).toUpperCase() || 'U';
 
     return (
-        <div className="authenticated-shell">
+        <div className="authenticated-shell" data-workspace-role={user.role}>
             <header className="authenticated-shell__header">
                 <Container className="authenticated-shell__header-inner">
                     <div className="authenticated-shell__identity">
@@ -278,6 +278,7 @@ export function ProductShell({
                         className="authenticated-shell__sidebar-toggle"
                         aria-label={isSidebarCollapsed ? 'فتح القائمة الجانبية' : 'طي القائمة الجانبية'}
                         aria-expanded={!isSidebarCollapsed}
+                        aria-controls="workspace-navigation"
                         onClick={toggleSidebar}
                     >
                         <CollapseIcon collapsed={isSidebarCollapsed} />
@@ -285,6 +286,7 @@ export function ProductShell({
                     </button>
 
                     <nav
+                        id="workspace-navigation"
                         className="authenticated-shell__navigation"
                         aria-label={`التنقل — ${areaLabel}`}
                     >

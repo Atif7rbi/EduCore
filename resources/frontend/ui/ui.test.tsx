@@ -56,6 +56,17 @@ describe('design system primitives', () => {
         );
     });
 
+    it('retains the accessible action name and prevents a pending action from firing again', () => {
+        const onClick = vi.fn();
+        render(<Button variant="secondary" isLoading onClick={onClick}>تسجيل الخروج</Button>);
+
+        const button = screen.getByRole('button', { name: 'تسجيل الخروج' });
+        fireEvent.click(button);
+        expect(onClick).not.toHaveBeenCalled();
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-busy', 'true');
+    });
+
     it('text field connects accessible validation feedback', () => {
         render(
             <TextField
