@@ -1,0 +1,4 @@
+.authenticated-shell[data-workspace-role] :is(.authenticated-shell__nav-link, .authenticated-shell__sidebar-toggle, .authenticated-shell__account .ui-button):focus-visible {
+    outline: 3px solid var(--ds-chrome-focus);
+    outline-offset: -3px;
+}

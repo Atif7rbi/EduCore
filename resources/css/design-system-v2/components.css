@@ -1,0 +1,23 @@
+/* Reuse shared primitives; do not restyle the independently qualified Studio. */
+.authenticated-shell[data-workspace-role] .authenticated-shell__content .ui-surface:not(.teacher-studio, .teacher-studio *) {
+    border-radius: var(--ds-radius);
+    border-color: var(--ds-border);
+    box-shadow: var(--ds-shadow);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__content .ui-button--primary:not(.teacher-studio *):not(:disabled) {
+    color: var(--ds-on-accent);
+    background: var(--ds-accent);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__content .ui-button--primary:not(.teacher-studio *):hover:not(:disabled) {
+    filter: brightness(.9);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__content .ui-input:not(.teacher-studio *, .ui-input--invalid, :disabled) {
+    border-color: var(--ds-control-border);
+}
+
+.authenticated-shell[data-workspace-role] .foundation-page__eyebrow {
+    color: var(--ds-accent);
+}
