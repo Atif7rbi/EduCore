@@ -528,6 +528,11 @@ describe('H6-S7 Teacher Workspace cross-section integration acceptance', () => {
         pendingSessionFailure = null;
         requestLog = [];
         apiClient.defaults.adapter = configureAdapter();
+        // Model the existing login document independently of the API adapter.
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+            if (url !== '/login') throw new Error('Unexpected document request');
+            return { ok: true };
+        }));
         window.localStorage.clear();
     });
 
@@ -535,6 +540,7 @@ describe('H6-S7 Teacher Workspace cross-section integration acceptance', () => {
         cleanup();
         apiClient.defaults.adapter = originalAdapter;
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
 
         await router.navigate('/login', {
             replace: true,
