@@ -1,0 +1,16 @@
+@media (prefers-reduced-motion: reduce) {
+    .authenticated-shell[data-workspace-role] :is(.authenticated-shell__layout, .authenticated-shell__sidebar, .authenticated-shell__nav-link, .authenticated-shell__sidebar-toggle, .authenticated-shell__nav-link svg),
+    .authenticated-shell[data-workspace-role] .authenticated-shell__nav-link::before {
+        transition: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .authenticated-shell[data-workspace-role] .authenticated-shell__nav-link--active {
+        border: 2px solid Highlight;
+    }
+
+    .authenticated-shell[data-workspace-role] :is(.authenticated-shell__nav-link, .authenticated-shell__sidebar-toggle, .authenticated-shell__account .ui-button):focus-visible {
+        outline-color: Highlight;
+    }
+}

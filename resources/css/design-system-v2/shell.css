@@ -1,0 +1,97 @@
+.authenticated-shell[data-workspace-role] .authenticated-shell__header {
+    background: var(--ds-chrome);
+    border-block-end: 1px solid var(--ds-chrome-border);
+    color: var(--ds-chrome-ink);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__header-inner {
+    width: min(calc(100% - 2rem), 106rem);
+    max-width: none;
+    min-block-size: 4.75rem;
+    gap: 1rem;
+    padding-block: .65rem;
+}
+
+.authenticated-shell[data-workspace-role] :is(.authenticated-shell__identity, .authenticated-shell__account) {
+    min-inline-size: 0;
+    gap: .65rem;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__brand {
+    color: var(--ds-chrome-ink);
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: -.025em;
+    direction: ltr;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__brand-mark {
+    width: 2.55rem;
+    height: 2.55rem;
+    border-radius: .75rem;
+    background: linear-gradient(145deg, #213e69, #6d3ba0);
+    box-shadow: 0 5px 14px #493a8428;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__brand-mark::before,
+.authenticated-shell[data-workspace-role] .authenticated-shell__brand-mark::after {
+    width: .72rem;
+    height: 1.2rem;
+    bottom: auto;
+    background: transparent;
+    border: 2px solid #f4d391;
+    border-radius: 2px 4px 2px 4px;
+    inset-inline-start: .57rem;
+    transform: skewY(-18deg);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__brand-mark::after {
+    border-color: #edf0ff;
+    inset-inline-start: auto;
+    inset-inline-end: .57rem;
+    transform: skewY(18deg);
+}
+
+.authenticated-shell[data-workspace-role] :is(.authenticated-shell__area, .authenticated-shell__user span) {
+    color: var(--ds-chrome-muted);
+    font-size: .75rem;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__user {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    font-size: .875rem;
+    line-height: 1.45;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__avatar {
+    color: var(--ds-chrome-accent);
+    background: var(--ds-chrome-soft);
+    border: 1px solid var(--ds-chrome-border);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__account .ui-button {
+    flex: none;
+    color: var(--ds-chrome-accent);
+    background: var(--ds-chrome);
+    border: 1px solid var(--ds-control-border);
+    border-radius: .75rem;
+    min-block-size: 2.5rem;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__account .ui-button:hover:not(:disabled) {
+    background: var(--ds-chrome-soft);
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__layout {
+    max-inline-size: 107.5rem;
+    width: 100%;
+    margin-inline: auto;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    min-block-size: calc(100vh - 4.75rem);
+    gap: 0;
+}
+
+.authenticated-shell[data-workspace-role] .authenticated-shell__layout--sidebar-collapsed {
+    grid-template-columns: 4.75rem minmax(0, 1fr) !important;
+}

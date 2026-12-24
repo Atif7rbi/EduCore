@@ -1,0 +1,78 @@
+/* Signature X Pro V4.1 foundation. Page-specific dark palettes remain opt-in. */
+.authenticated-shell[data-workspace-role] {
+    --ds-canvas: #f3f2f0;
+    --ds-canvas-tint: #e3eaf6;
+    --ds-surface: #ffffff;
+    --ds-elevated: #eff2f6;
+    --ds-border: #d8dce4;
+    --ds-control-border: #8291a2;
+    --ds-ink: #202b3f;
+    --ds-muted: #586779;
+    --ds-accent: #1b5b8d;
+    --ds-on-accent: #ffffff;
+    --ds-soft: #e2eef6;
+    --ds-chrome: #fdfdfb;
+    --ds-chrome-ink: var(--ds-ink);
+    --ds-chrome-muted: var(--ds-muted);
+    --ds-chrome-accent: var(--ds-accent);
+    --ds-chrome-soft: var(--ds-soft);
+    --ds-chrome-border: var(--ds-border);
+    --ds-chrome-focus: #17253a;
+    --ds-radius: 1rem;
+    --ds-shadow: 0 13px 34px #344d6810;
+    --ds-nav-height: 5rem;
+    min-block-size: 100vh;
+    background: radial-gradient(ellipse at 0% 0%, var(--ds-canvas-tint), transparent 56%), var(--ds-canvas);
+    color: var(--ds-ink);
+}
+
+.authenticated-shell[data-workspace-role="student"] {
+    --ds-canvas: #f5f2f5;
+    --ds-canvas-tint: #ece0f5;
+    --ds-elevated: #f0ebf3;
+    --ds-border: #ded9e6;
+    --ds-accent: #73439d;
+    --ds-soft: #eee4f5;
+    --ds-chrome: #fffcff;
+}
+
+.authenticated-shell[data-workspace-role="admin"] {
+    --ds-canvas: #f0f5f4;
+    --ds-canvas-tint: #d6ebe5;
+    --ds-elevated: #e7f0ee;
+    --ds-border: #cbded9;
+    --ds-ink: #1c333a;
+    --ds-muted: #4c666b;
+    --ds-accent: #126b66;
+    --ds-soft: #dcefeb;
+    --ds-chrome: #fbfdfd;
+}
+
+/* Dark navigation and identity chrome only: existing domain surfaces stay light. */
+@media (prefers-color-scheme: dark) {
+    .authenticated-shell[data-workspace-role] {
+        --ds-chrome: #0b1423;
+        --ds-chrome-ink: #f0f3f9;
+        --ds-chrome-muted: #b2c0d0;
+        --ds-chrome-accent: #a2d5ff;
+        --ds-chrome-soft: #1d394f;
+        --ds-chrome-border: #2a3b52;
+        --ds-chrome-focus: #edf0ff;
+    }
+
+    .authenticated-shell[data-workspace-role="student"] {
+        --ds-chrome: #121624;
+        --ds-chrome-accent: #dbbcff;
+        --ds-chrome-soft: #352947;
+        --ds-chrome-border: #373d54;
+    }
+
+    .authenticated-shell[data-workspace-role="admin"] {
+        --ds-chrome: #101e25;
+        --ds-chrome-ink: #edf6f5;
+        --ds-chrome-muted: #b2c9cf;
+        --ds-chrome-accent: #98e0d2;
+        --ds-chrome-soft: #1b4143;
+        --ds-chrome-border: #31505a;
+    }
+}
