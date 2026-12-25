@@ -5,6 +5,7 @@ import {
     useContext,
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from 'react';
 
@@ -77,6 +78,8 @@ export function AuthProvider({
     ] = useState<SessionFailure | null>(
         null,
     );
+    const pendingSessionRenewal =
+        useRef<SessionFailure | null>(null);
 
     const refresh = useCallback(
         async () => {
@@ -91,6 +94,7 @@ export function AuthProvider({
                         url: '/auth/me',
                     });
 
+                pendingSessionRenewal.current = null;
                 setUser(payload.user);
                 setSessionIssue(null);
                 setStatus(
@@ -130,20 +134,65 @@ export function AuthProvider({
         ): Promise<AuthUser> => {
             setError(null);
 
-            const payload =
-                await apiRequest<
-                    AuthUserPayload
-                >({
-                    method: 'POST',
-                    url: '/auth/login',
-                    data: credentials,
-                });
+            const renewal = pendingSessionRenewal.current;
 
-            setUser(payload.user);
-            setSessionIssue(null);
-            setStatus('authenticated');
+            if (renewal) {
+                // Loading the existing login document renews Laravel's
+                // session security cookie without submitting credentials.
+                try {
+                    const response = await fetch('/login', {
+                        method: 'GET',
+                        credentials: 'same-origin',
+                        cache: 'no-store',
+                        redirect: 'error',
+                        headers: { Accept: 'text/html' },
+                    });
 
-            return payload.user;
+                    if (
+                        !response.ok ||
+                        pendingSessionRenewal.current !== renewal
+                    ) {
+                        throw new Error('Session protection renewal failed.');
+                    }
+                } catch {
+                    throw new EduCoreApiError({
+                        code: 'csrf_token_mismatch',
+                        message: 'The session security token has expired or is invalid.',
+                        status: 419,
+                        requestId: renewal.requestId,
+                    });
+                }
+
+                pendingSessionRenewal.current = null;
+            }
+
+            try {
+                const payload =
+                    await apiRequest<AuthUserPayload>({
+                        method: 'POST',
+                        url: '/auth/login',
+                        data: credentials,
+                    });
+
+                pendingSessionRenewal.current = null;
+                setUser(payload.user);
+                setSessionIssue(null);
+                setStatus('authenticated');
+
+                return payload.user;
+            } catch (caughtError) {
+                if (
+                    caughtError instanceof EduCoreApiError &&
+                    caughtError.status === 419
+                ) {
+                    pendingSessionRenewal.current = {
+                        kind: 'csrf',
+                        requestId: caughtError.requestId,
+                    };
+                }
+
+                throw caughtError;
+            }
         },
         [],
     );
@@ -170,17 +219,16 @@ export function AuthProvider({
                             419
                     )
                 ) {
-                    setUser(null);
-                    setSessionIssue({
+                    const failure: SessionFailure = {
                         kind:
-                            caughtError.status ===
-                            419
+                            caughtError.status === 419
                                 ? 'csrf'
                                 : 'expired',
-                        requestId:
-                            caughtError
-                                .requestId,
-                    });
+                        requestId: caughtError.requestId,
+                    };
+                    pendingSessionRenewal.current = failure;
+                    setUser(null);
+                    setSessionIssue(failure);
                     setStatus(
                         'unauthenticated',
                     );
@@ -191,6 +239,7 @@ export function AuthProvider({
                 throw caughtError;
             }
 
+            pendingSessionRenewal.current = null;
             setUser(null);
             setSessionIssue(null);
             setStatus(
@@ -203,6 +252,7 @@ export function AuthProvider({
     useEffect(() => {
         return subscribeToSessionFailures(
             (failure) => {
+                pendingSessionRenewal.current = failure;
                 setUser(null);
                 setError(null);
                 setSessionIssue(

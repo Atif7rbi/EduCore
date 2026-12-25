@@ -522,6 +522,11 @@ describe('Teacher Workspace production authentication integration', () => {
         deferTeacherBTopicRead = false;
         requestLog = [];
         apiClient.defaults.adapter = configureAdapter();
+        // Model the existing login document independently of the API adapter.
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+            if (url !== '/login') throw new Error('Unexpected document request');
+            return { ok: true };
+        }));
         window.localStorage.clear();
     });
 
@@ -529,6 +534,7 @@ describe('Teacher Workspace production authentication integration', () => {
         cleanup();
         apiClient.defaults.adapter = originalAdapter;
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
 
         await router.navigate('/login', {
             replace: true,
